@@ -591,6 +591,159 @@ class AhangBan_Search {
         return $payload;
     }
 
+    /** These exact WordPress taxonomies were verified against ahangban.ir's live REST schema. */
+    private static function music_browse_taxonomy_config( $kind ) {
+        $definitions = array(
+            'genre' => array( 'taxonomy' => 'tara_genre', 'label' => 'ژانر' ),
+            'mood'  => array( 'taxonomy' => 'tara_mood', 'label' => 'حال‌وهوا' ),
+        );
+        $kind = sanitize_key( (string) $kind );
+        return isset( $definitions[ $kind ] ) ? $definitions[ $kind ] : null;
+    }
+
+    /** Return only WordPress terms that contain at least one published music post. */
+    public static function get_music_taxonomy_terms( $kind ) {
+        $kind = sanitize_key( (string) $kind );
+        $config = self::music_browse_taxonomy_config( $kind );
+        if ( ! $config ) {
+            return new WP_Error( 'invalid_music_taxonomy', 'نوع دسته‌بندی موسیقی نامعتبر است.', array( 'status' => 400 ) );
+        }
+        $taxonomy = $config['taxonomy'];
+        if ( ! taxonomy_exists( $taxonomy ) ) {
+            return new WP_Error( 'music_taxonomy_unavailable', 'تاکسونومی ' . $config['label'] . ' در WordPress فعال نیست.', array( 'status' => 503 ) );
+        }
+
+        $cache_key = AhangBan_Cache::make_key( 'music_taxonomy_terms', array( 'kind' => $kind ) );
+        $cached = AhangBan_Cache::get( $cache_key );
+        if ( false !== $cached ) { return $cached; }
+
+        // Include empty parent terms in the initial read: a hierarchical genre may have music only in descendants.
+        // A music-only WP_Query below removes terms without any published music.
+        $terms = get_terms( array(
+            'taxonomy' => $taxonomy,
+            'hide_empty' => false,
+            'orderby' => 'name',
+            'order' => 'ASC',
+            'number' => 0,
+        ) );
+        if ( is_wp_error( $terms ) ) { return $terms; }
+
+        $results = array();
+        foreach ( $terms as $term ) {
+            $term_id = (int) $term->term_id;
+            $probe = self::query_music_posts( array(
+                'post_type' => 'post',
+                'post_status' => 'publish',
+                'posts_per_page' => 1,
+                'fields' => 'ids',
+                'tax_query' => array( array(
+                    'taxonomy' => $taxonomy,
+                    'field' => 'term_id',
+                    'terms' => array( $term_id ),
+                    'include_children' => true,
+                ) ),
+                'no_found_rows' => false,
+                'update_post_meta_cache' => false,
+                'update_post_term_cache' => false,
+                'ignore_sticky_posts' => true,
+            ) );
+            $music_count = (int) $probe->found_posts;
+            if ( $music_count < 1 ) { continue; }
+            $link = get_term_link( $term, $taxonomy );
+            $results[] = array(
+                'id' => $term_id,
+                'name' => $term->name,
+                'slug' => $term->slug,
+                'count' => $music_count,
+                'link' => is_wp_error( $link ) ? '' : esc_url_raw( $link ),
+            );
+        }
+
+        $payload = array( 'results' => $results, 'total' => count( $results ) );
+        AhangBan_Cache::set( $cache_key, $payload, 300 );
+        return $payload;
+    }
+
+    /** Return published music assigned to one real genre or mood term, ordered by WordPress post_date. */
+    public static function get_music_taxonomy_songs( $kind, $term_id, $page = 1, $per_page = 5, $sort = 'oldest' ) {
+        $kind = sanitize_key( (string) $kind );
+        $config = self::music_browse_taxonomy_config( $kind );
+        if ( ! $config ) {
+            return new WP_Error( 'invalid_music_taxonomy', 'نوع دسته‌بندی موسیقی نامعتبر است.', array( 'status' => 400 ) );
+        }
+        $taxonomy = $config['taxonomy'];
+        if ( ! taxonomy_exists( $taxonomy ) ) {
+            return new WP_Error( 'music_taxonomy_unavailable', 'تاکسونومی ' . $config['label'] . ' در WordPress فعال نیست.', array( 'status' => 503 ) );
+        }
+        $term_id = (int) $term_id;
+        if ( $term_id < 1 ) {
+            return new WP_Error( 'invalid_music_term', 'شناسهٔ ' . $config['label'] . ' نامعتبر است.', array( 'status' => 400 ) );
+        }
+        $term = get_term( $term_id, $taxonomy );
+        if ( ! $term || is_wp_error( $term ) ) {
+            return new WP_Error( 'music_term_not_found', $config['label'] . ' پیدا نشد.', array( 'status' => 404 ) );
+        }
+
+        $page = max( 1, min( 1000, (int) $page ) );
+        $per_page = min( 20, max( 1, (int) $per_page ) );
+        $sort = in_array( $sort, array( 'oldest', 'newest' ), true ) ? $sort : 'oldest';
+        $direction = 'oldest' === $sort ? 'ASC' : 'DESC';
+        $cache_key = AhangBan_Cache::make_key( 'music_taxonomy_songs', array(
+            'kind' => $kind,
+            'term_id' => $term_id,
+            'page' => $page,
+            'per_page' => $per_page,
+            'sort' => $sort,
+        ) );
+        $cached = AhangBan_Cache::get( $cache_key );
+        if ( false !== $cached ) { return $cached; }
+
+        $query = self::query_music_posts( array(
+            'post_type' => 'post',
+            'post_status' => 'publish',
+            'posts_per_page' => $per_page,
+            'paged' => $page,
+            'tax_query' => array( array(
+                'taxonomy' => $taxonomy,
+                'field' => 'term_id',
+                'terms' => array( $term_id ),
+                'include_children' => true,
+            ) ),
+            // `date` is WordPress post_date, not the song-release metadata.
+            'orderby' => array( 'date' => $direction, 'ID' => $direction ),
+            'order' => $direction,
+            'no_found_rows' => false,
+            'ignore_sticky_posts' => true,
+        ) );
+
+        $results = array();
+        if ( $query->have_posts() ) {
+            update_postmeta_cache( wp_list_pluck( $query->posts, 'ID' ) );
+            update_post_thumbnail_cache( $query );
+            foreach ( $query->posts as $post ) {
+                $results[] = self::format_post( $post );
+            }
+        }
+        $total = (int) $query->found_posts;
+        $link = get_term_link( $term, $taxonomy );
+        $payload = array(
+            'term' => array(
+                'id' => (int) $term->term_id,
+                'name' => $term->name,
+                'slug' => $term->slug,
+                'count' => $total,
+                'link' => is_wp_error( $link ) ? '' : esc_url_raw( $link ),
+            ),
+            'results' => $results,
+            'total' => $total,
+            'page' => $page,
+            'per_page' => $per_page,
+            'sort' => $sort,
+        );
+        AhangBan_Cache::set( $cache_key, $payload, 300 );
+        return $payload;
+    }
+
     public static function get_latest( $page = 1, $per_page = 5, $sort = 'newest' ) {
         $page = max( 1, min( 1000, (int) $page ) );
         $per_page = min( 20, max( 1, (int) $per_page ) );

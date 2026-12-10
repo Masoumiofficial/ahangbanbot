@@ -9,7 +9,7 @@ class AhangBan_API {
     }
 
     public static function register_routes() {
-        // Deliberately minimal and public: do not expose host versions, taxonomy names, or content counts.
+        // The public health route is deliberately minimal; data routes below require the configured token.
         register_rest_route( self::NS, '/health', array(
             'methods' => 'GET',
             'callback' => array( __CLASS__, 'health' ),
@@ -81,6 +81,40 @@ class AhangBan_API {
         register_rest_route( self::NS, '/categories/(?P<id>\\d+)/songs', array(
             'methods' => 'GET',
             'callback' => array( __CLASS__, 'category_songs' ),
+            'permission_callback' => array( __CLASS__, 'check_auth' ),
+            'args' => array(
+                'page' => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
+                'per_page' => array( 'type' => 'integer', 'default' => 5, 'minimum' => 1, 'maximum' => 20 ),
+                'sort' => array( 'type' => 'string', 'default' => 'oldest', 'sanitize_callback' => 'sanitize_key' ),
+            ),
+        ) );
+
+        register_rest_route( self::NS, '/genres', array(
+            'methods' => 'GET',
+            'callback' => array( __CLASS__, 'genres' ),
+            'permission_callback' => array( __CLASS__, 'check_auth' ),
+        ) );
+
+        register_rest_route( self::NS, '/genres/(?P<id>[0-9]+)/songs', array(
+            'methods' => 'GET',
+            'callback' => array( __CLASS__, 'genre_songs' ),
+            'permission_callback' => array( __CLASS__, 'check_auth' ),
+            'args' => array(
+                'page' => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
+                'per_page' => array( 'type' => 'integer', 'default' => 5, 'minimum' => 1, 'maximum' => 20 ),
+                'sort' => array( 'type' => 'string', 'default' => 'oldest', 'sanitize_callback' => 'sanitize_key' ),
+            ),
+        ) );
+
+        register_rest_route( self::NS, '/moods', array(
+            'methods' => 'GET',
+            'callback' => array( __CLASS__, 'moods' ),
+            'permission_callback' => array( __CLASS__, 'check_auth' ),
+        ) );
+
+        register_rest_route( self::NS, '/moods/(?P<id>[0-9]+)/songs', array(
+            'methods' => 'GET',
+            'callback' => array( __CLASS__, 'mood_songs' ),
             'permission_callback' => array( __CLASS__, 'check_auth' ),
             'args' => array(
                 'page' => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
@@ -222,6 +256,38 @@ class AhangBan_API {
         if ( ! in_array( $sort, array( 'oldest', 'newest' ), true ) ) { $sort = 'oldest'; }
         $result = AhangBan_Search::get_category_songs( $category_id, $page, $per_page, $sort );
         return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+    }
+
+    private static function music_taxonomy_terms_response( $kind ) {
+        $result = AhangBan_Search::get_music_taxonomy_terms( $kind );
+        return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+    }
+
+    public static function genres( WP_REST_Request $request ) {
+        return self::music_taxonomy_terms_response( 'genre' );
+    }
+
+    public static function moods( WP_REST_Request $request ) {
+        return self::music_taxonomy_terms_response( 'mood' );
+    }
+
+    private static function music_taxonomy_songs_response( WP_REST_Request $request, $kind ) {
+        $term_id = (int) $request->get_param( 'id' );
+        $page = max( 1, min( 1000, (int) $request->get_param( 'page' ) ) );
+        $requested_per_page = $request->get_param( 'per_page' );
+        $per_page = max( 1, min( 20, ( null === $requested_per_page || '' === $requested_per_page ) ? 5 : (int) $requested_per_page ) );
+        $sort = sanitize_key( (string) $request->get_param( 'sort' ) );
+        if ( ! in_array( $sort, array( 'oldest', 'newest' ), true ) ) { $sort = 'oldest'; }
+        $result = AhangBan_Search::get_music_taxonomy_songs( $kind, $term_id, $page, $per_page, $sort );
+        return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+    }
+
+    public static function genre_songs( WP_REST_Request $request ) {
+        return self::music_taxonomy_songs_response( $request, 'genre' );
+    }
+
+    public static function mood_songs( WP_REST_Request $request ) {
+        return self::music_taxonomy_songs_response( $request, 'mood' );
     }
 
     public static function popular( WP_REST_Request $request ) {

@@ -32,6 +32,10 @@ def main_inline(is_admin: bool = False) -> InlineKeyboardMarkup:
             InlineKeyboardButton("🗂 دسته‌بندی آثار", callback_data="categories:page:1"),
         ],
         [
+            InlineKeyboardButton("🎼 ژانرها", callback_data="genres:page:1"),
+            InlineKeyboardButton("🎭 حال‌وهواها", callback_data="moods:page:1"),
+        ],
+        [
             InlineKeyboardButton("👤 جست‌وجوی خواننده", callback_data="prompt:artist"),
             InlineKeyboardButton("🎤 همهٔ خوانندگان", callback_data="artists:page:1"),
         ],

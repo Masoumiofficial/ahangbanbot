@@ -67,9 +67,13 @@ from .handlers.browse import (
     categories_callback,
     categories_handler,
     category_songs_callback,
+    genres_handler,
     latest_handler,
+    moods_handler,
     oldest_handler,
     popular_handler,
+    taxonomy_songs_callback,
+    taxonomy_terms_callback,
 )
 from .handlers.radio import radio_handler, radio_post_handler
 from .handlers.search import (
@@ -213,6 +217,8 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("new", latest_handler))
     app.add_handler(CommandHandler("oldest", oldest_handler))
     app.add_handler(CommandHandler("categories", categories_handler))
+    app.add_handler(CommandHandler("genres", genres_handler))
+    app.add_handler(CommandHandler("moods", moods_handler))
     app.add_handler(CommandHandler("me", account_me_handler))
     app.add_handler(CommandHandler("saved", account_saved_handler))
     app.add_handler(CommandHandler("follows", account_follows_handler))
@@ -264,6 +270,8 @@ def build_app() -> Application:
     app.add_handler(CallbackQueryHandler(artists_list_handler, pattern=r"^artists:(page|letter):.*"))
     app.add_handler(CallbackQueryHandler(categories_callback, pattern=r"^categories:page:\d+$"))
     app.add_handler(CallbackQueryHandler(category_songs_callback, pattern=r"^category:\d+:\d+$"))
+    app.add_handler(CallbackQueryHandler(taxonomy_terms_callback, pattern=r"^(genres|moods):page:\d+$"))
+    app.add_handler(CallbackQueryHandler(taxonomy_songs_callback, pattern=r"^(genre|mood):\d+:\d+$"))
     app.add_handler(CallbackQueryHandler(browse_callback, pattern=r"^browse:.*"))
     app.add_handler(CallbackQueryHandler(search_pagination_callback, pattern=r"^search:\d+:.*"))
     app.add_handler(CallbackQueryHandler(help_callback, pattern=r"^help$"))

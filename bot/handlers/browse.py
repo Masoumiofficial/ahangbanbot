@@ -14,6 +14,7 @@ from ..utils.formatters import song_list_item
 log = logging.getLogger("ahangban.browse")
 PER_PAGE = 5
 CATEGORY_PAGE_SIZE = 8
+TAXONOMY_PAGE_SIZE = 8
 
 
 async def _show_loading(update: Update, text: str) -> bool:
@@ -266,6 +267,201 @@ async def category_songs_callback(update: Update, context: ContextTypes.DEFAULT_
     rows.extend([
         nav,
         [InlineKeyboardButton("↩️ همهٔ دسته‌بندی‌ها", callback_data="categories:page:1")],
+        [InlineKeyboardButton("🏠 خانه", callback_data="home")],
+    ])
+    await _show_result(update, text, InlineKeyboardMarkup(rows), edit=edit)
+
+
+_TAXONOMY_PRESENTATION = {
+    "genre": {"list_name": "ژانرها", "singular": "ژانر", "emoji": "🎼"},
+    "mood": {"list_name": "حال‌وهواها", "singular": "حال‌وهوا", "emoji": "🎭"},
+}
+
+
+def _taxonomy_list_markup(kind: str, terms: list[dict], page: int, total_pages: int) -> InlineKeyboardMarkup:
+    start = (page - 1) * TAXONOMY_PAGE_SIZE
+    rows = []
+    for term in terms[start : start + TAXONOMY_PAGE_SIZE]:
+        try:
+            term_id = int(term.get("id") or 0)
+            count = max(0, int(term.get("count") or 0))
+        except (TypeError, ValueError):
+            continue
+        if term_id <= 0:
+            continue
+        label = str(term.get("name") or _TAXONOMY_PRESENTATION[kind]["singular"])[:50]
+        suffix = f" ({count})" if count > 0 else ""
+        rows.append([
+            InlineKeyboardButton(
+                f"{_TAXONOMY_PRESENTATION[kind]['emoji']} {label}{suffix}",
+                callback_data=f"{kind}:{term_id}:1",
+            )
+        ])
+
+    plural = f"{kind}s"
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton("◀️ قبلی", callback_data=f"{plural}:page:{page - 1}"))
+    nav.append(InlineKeyboardButton(f"{page}/{total_pages}", callback_data="noop"))
+    if page < total_pages:
+        nav.append(InlineKeyboardButton("بعدی ▶️", callback_data=f"{plural}:page:{page + 1}"))
+    rows.extend([nav, [InlineKeyboardButton("🏠 خانه", callback_data="home")]])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _fetch_taxonomy_terms(kind: str) -> dict:
+    if kind == "genre":
+        return await api.genres()
+    if kind == "mood":
+        return await api.moods()
+    raise ValueError("نوع دسته‌بندی نامعتبر است.")
+
+
+async def _fetch_taxonomy_songs(kind: str, term_id: int, page: int) -> dict:
+    if kind == "genre":
+        return await api.genre_songs(term_id, page=page, per_page=PER_PAGE, sort="oldest")
+    if kind == "mood":
+        return await api.mood_songs(term_id, page=page, per_page=PER_PAGE, sort="oldest")
+    raise ValueError("نوع دسته‌بندی نامعتبر است.")
+
+
+async def _show_taxonomy_terms(update: Update, kind: str, page: int = 1) -> None:
+    presentation = _TAXONOMY_PRESENTATION[kind]
+    edit = await _show_loading(update, f"⏳ در حال دریافت {presentation['list_name']}…")
+    try:
+        data = await _fetch_taxonomy_terms(kind)
+    except Exception as exc:
+        log.warning("WordPress %s list request failed (%s)", kind, type(exc).__name__, exc_info=True)
+        await _show_result(
+            update,
+            f"❌ فهرست {presentation['list_name']} فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.",
+            _home_markup(),
+            edit=edit,
+        )
+        return
+
+    terms = data.get("results") or []
+    if not terms:
+        await _show_result(
+            update,
+            f"در WordPress {presentation['singular']}ِ دارای اثر موسیقی پیدا نشد.",
+            _home_markup(),
+            edit=edit,
+        )
+        return
+
+    total_pages = max(1, math.ceil(len(terms) / TAXONOMY_PAGE_SIZE))
+    page = max(1, min(total_pages, int(page)))
+    text = (
+        f"{presentation['emoji']} <b>{presentation['list_name']}</b>\n\n"
+        "یک مورد را انتخاب کنید؛ آثار آن از قدیمی به جدید مرتب می‌شوند."
+    )
+    await _show_result(
+        update,
+        text,
+        _taxonomy_list_markup(kind, terms, page, total_pages),
+        edit=edit,
+    )
+
+
+async def genres_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _show_taxonomy_terms(update, "genre", page=1)
+
+
+async def moods_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _show_taxonomy_terms(update, "mood", page=1)
+
+
+async def taxonomy_terms_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    parts = (update.callback_query.data or "").split(":")
+    if len(parts) != 3 or parts[0] not in {"genres", "moods"} or parts[1] != "page":
+        await update.callback_query.answer()
+        return
+    try:
+        page = max(1, min(1000, int(parts[2])))
+    except (TypeError, ValueError):
+        page = 1
+    kind = "genre" if parts[0] == "genres" else "mood"
+    await _show_taxonomy_terms(update, kind, page=page)
+
+
+async def taxonomy_songs_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    parts = (update.callback_query.data or "").split(":")
+    if len(parts) != 3 or parts[0] not in _TAXONOMY_PRESENTATION:
+        await update.callback_query.answer()
+        return
+    try:
+        term_id = int(parts[1])
+        page = max(1, min(1000, int(parts[2])))
+    except (TypeError, ValueError):
+        await update.callback_query.answer("شناسهٔ انتخاب‌شده معتبر نیست.", show_alert=True)
+        return
+    if term_id <= 0:
+        await update.callback_query.answer("شناسهٔ انتخاب‌شده معتبر نیست.", show_alert=True)
+        return
+
+    kind = parts[0]
+    presentation = _TAXONOMY_PRESENTATION[kind]
+    edit = await _show_loading(update, f"⏳ در حال دریافت آثار این {presentation['singular']}…")
+    try:
+        data = await _fetch_taxonomy_songs(kind, term_id, page)
+    except Exception as exc:
+        log.warning("WordPress %s browse request failed (%s)", kind, type(exc).__name__, exc_info=True)
+        await _show_result(
+            update,
+            f"❌ آثار این {presentation['singular']} فعلاً در دسترس نیستند.",
+            _home_markup(),
+            edit=edit,
+        )
+        return
+
+    results = data.get("results") or []
+    term = data.get("term") or {}
+    term_name = html.escape(str(term.get("name") or presentation["singular"]))
+    total = int(data.get("total") or 0)
+    per_page = int(data.get("per_page") or PER_PAGE)
+    total_pages = _page_count(total, per_page)
+    list_callback = "genres:page:1" if kind == "genre" else "moods:page:1"
+    if not results:
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton(f"↩️ همهٔ {presentation['list_name']}", callback_data=list_callback)],
+            [InlineKeyboardButton("🏠 خانه", callback_data="home")],
+        ])
+        await _show_result(
+            update,
+            f"در {presentation['singular']} «{term_name}» اثری پیدا نشد.",
+            markup,
+            edit=edit,
+        )
+        return
+
+    text = (
+        f"{presentation['emoji']} <b>{presentation['singular']}: {term_name}</b>"
+        f" — از قدیمی به جدید · صفحهٔ {page} از {total_pages}\n\n"
+    )
+    text += "\n\n".join(
+        song_list_item(item, (page - 1) * per_page + index + 1)
+        for index, item in enumerate(results)
+    )
+    rows = []
+    for item in results:
+        song_id = item.get("id")
+        if not song_id:
+            continue
+        song_title = str(item.get("song") or item.get("title") or song_id)[:35]
+        artist = str(item.get("artist") or "")[:18]
+        label = f"{song_title} — {artist}" if artist else song_title
+        rows.append([InlineKeyboardButton(f"🎵 {label}", callback_data=f"song:{int(song_id)}")])
+
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton("◀️ قبلی", callback_data=f"{kind}:{term_id}:{page - 1}"))
+    nav.append(InlineKeyboardButton(f"{page}/{total_pages}", callback_data="noop"))
+    if page < total_pages:
+        nav.append(InlineKeyboardButton("بعدی ▶️", callback_data=f"{kind}:{term_id}:{page + 1}"))
+    rows.extend([
+        nav,
+        [InlineKeyboardButton(f"↩️ همهٔ {presentation['list_name']}", callback_data=list_callback)],
         [InlineKeyboardButton("🏠 خانه", callback_data="home")],
     ])
     await _show_result(update, text, InlineKeyboardMarkup(rows), edit=edit)

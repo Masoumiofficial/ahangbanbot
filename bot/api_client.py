@@ -320,6 +320,42 @@ class AhangBanAPI:
             {"page": page, "per_page": per_page, "sort": sort},
         )
 
+    async def genres(self) -> dict:
+        """List real WordPress genre terms that contain published music."""
+        return await self._request("GET", "genres")
+
+    async def moods(self) -> dict:
+        """List real WordPress mood terms that contain published music."""
+        return await self._request("GET", "moods")
+
+    async def _music_taxonomy_songs(
+        self, kind: str, term_id: int, page: int, per_page: int, sort: str
+    ) -> dict:
+        if kind not in {"genre", "mood"}:
+            raise ValueError("نوع دسته‌بندی موسیقی نامعتبر است.")
+        term_id = int(term_id)
+        label = "ژانر" if kind == "genre" else "حال‌وهوا"
+        if term_id <= 0:
+            raise ValueError(f"شناسهٔ {label} باید عددی مثبت باشد.")
+        sort = sort if sort in {"oldest", "newest"} else "oldest"
+        return await self._request(
+            "GET",
+            f"{kind}s/{term_id}/songs",
+            {"page": page, "per_page": per_page, "sort": sort},
+        )
+
+    async def genre_songs(
+        self, term_id: int, page: int = 1, per_page: int = 5, sort: str = "oldest"
+    ) -> dict:
+        """List published music for one verified WordPress genre term."""
+        return await self._music_taxonomy_songs("genre", term_id, page, per_page, sort)
+
+    async def mood_songs(
+        self, term_id: int, page: int = 1, per_page: int = 5, sort: str = "oldest"
+    ) -> dict:
+        """List published music for one verified WordPress mood term."""
+        return await self._music_taxonomy_songs("mood", term_id, page, per_page, sort)
+
     async def popular(self, page: int = 1, per_page: int = 5) -> dict:
         return await self._request("GET", "popular", {"page": page, "per_page": per_page})
 
