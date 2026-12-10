@@ -6,6 +6,7 @@ import math
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
+from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from ..api_client import api
@@ -206,22 +207,20 @@ async def categories_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     await _show_categories(update, page=page)
 
 
-async def category_songs_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    parts = (update.callback_query.data or "").split(":")
-    if len(parts) != 3:
-        await update.callback_query.answer()
-        return
-    try:
-        category_id = int(parts[1])
-        page = max(1, min(1000, int(parts[2])))
-    except (TypeError, ValueError):
-        await update.callback_query.answer("دسته‌بندی نامعتبر است.", show_alert=True)
-        return
-    if category_id <= 0:
-        await update.callback_query.answer("دسته‌بندی نامعتبر است.", show_alert=True)
-        return
+async def _begin_browse_view(update: Update, text: str, *, edit: bool) -> bool:
+    if edit:
+        return await _show_loading(update, text)
+    chat = update.effective_chat
+    if chat:
+        try:
+            await chat.send_action("typing")
+        except TelegramError:
+            log.debug("could not send typing action for browse deep-link", exc_info=True)
+    return False
 
-    edit = await _show_loading(update, "⏳ در حال دریافت آثار این دسته…")
+
+async def _show_category_songs(update: Update, category_id: int, page: int, *, edit: bool) -> None:
+    edit = await _begin_browse_view(update, "⏳ در حال دریافت آثار این دسته…", edit=edit)
     try:
         data = await api.category_songs(category_id, page=page, per_page=PER_PAGE, sort="oldest")
     except Exception as exc:
@@ -270,6 +269,23 @@ async def category_songs_callback(update: Update, context: ContextTypes.DEFAULT_
         [InlineKeyboardButton("🏠 خانه", callback_data="home")],
     ])
     await _show_result(update, text, InlineKeyboardMarkup(rows), edit=edit)
+
+
+async def category_songs_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    parts = (update.callback_query.data or "").split(":")
+    if len(parts) != 3:
+        await update.callback_query.answer()
+        return
+    try:
+        category_id = int(parts[1])
+        page = max(1, min(1000, int(parts[2])))
+    except (TypeError, ValueError):
+        await update.callback_query.answer("دسته‌بندی نامعتبر است.", show_alert=True)
+        return
+    if category_id <= 0:
+        await update.callback_query.answer("دسته‌بندی نامعتبر است.", show_alert=True)
+        return
+    await _show_category_songs(update, category_id, page, edit=True)
 
 
 _TAXONOMY_PRESENTATION = {
@@ -385,24 +401,13 @@ async def taxonomy_terms_callback(update: Update, context: ContextTypes.DEFAULT_
     await _show_taxonomy_terms(update, kind, page=page)
 
 
-async def taxonomy_songs_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    parts = (update.callback_query.data or "").split(":")
-    if len(parts) != 3 or parts[0] not in _TAXONOMY_PRESENTATION:
-        await update.callback_query.answer()
-        return
-    try:
-        term_id = int(parts[1])
-        page = max(1, min(1000, int(parts[2])))
-    except (TypeError, ValueError):
-        await update.callback_query.answer("شناسهٔ انتخاب‌شده معتبر نیست.", show_alert=True)
-        return
-    if term_id <= 0:
-        await update.callback_query.answer("شناسهٔ انتخاب‌شده معتبر نیست.", show_alert=True)
-        return
-
-    kind = parts[0]
+async def _show_taxonomy_songs(update: Update, kind: str, term_id: int, page: int, *, edit: bool) -> None:
     presentation = _TAXONOMY_PRESENTATION[kind]
-    edit = await _show_loading(update, f"⏳ در حال دریافت آثار این {presentation['singular']}…")
+    edit = await _begin_browse_view(
+        update,
+        f"⏳ در حال دریافت آثار این {presentation['singular']}…",
+        edit=edit,
+    )
     try:
         data = await _fetch_taxonomy_songs(kind, term_id, page)
     except Exception as exc:
@@ -465,3 +470,34 @@ async def taxonomy_songs_callback(update: Update, context: ContextTypes.DEFAULT_
         [InlineKeyboardButton("🏠 خانه", callback_data="home")],
     ])
     await _show_result(update, text, InlineKeyboardMarkup(rows), edit=edit)
+
+
+async def taxonomy_songs_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    parts = (update.callback_query.data or "").split(":")
+    if len(parts) != 3 or parts[0] not in _TAXONOMY_PRESENTATION:
+        await update.callback_query.answer()
+        return
+    try:
+        term_id = int(parts[1])
+        page = max(1, min(1000, int(parts[2])))
+    except (TypeError, ValueError):
+        await update.callback_query.answer("شناسهٔ انتخاب‌شده معتبر نیست.", show_alert=True)
+        return
+    if term_id <= 0:
+        await update.callback_query.answer("شناسهٔ انتخاب‌شده معتبر نیست.", show_alert=True)
+        return
+    await _show_taxonomy_songs(update, parts[0], term_id, page, edit=True)
+
+
+async def open_browse_term(update: Update, kind: str, term_id: int) -> None:
+    """Open one real WordPress category, genre, or mood from a Telegram start link."""
+    try:
+        term_id = int(term_id)
+    except (TypeError, ValueError):
+        return
+    if term_id <= 0:
+        return
+    if kind == "category":
+        await _show_category_songs(update, term_id, page=1, edit=False)
+    elif kind in _TAXONOMY_PRESENTATION:
+        await _show_taxonomy_songs(update, kind, term_id, page=1, edit=False)

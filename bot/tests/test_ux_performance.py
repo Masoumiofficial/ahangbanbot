@@ -5,9 +5,8 @@ import pytest
 from telegram import InlineKeyboardMarkup
 from telegram.error import BadRequest
 
-from bot import db
-from bot import main
-from bot.handlers import artist, song, start
+from bot import db, main
+from bot.handlers import artist, browse, song, start
 from bot.utils.keyboards import main_inline
 
 
@@ -88,6 +87,50 @@ async def test_channel_deep_link_opens_the_song_without_duplicate_welcome(monkey
 
     show_song.assert_awaited_once_with(update, context, 456, edit=False)
     message.reply_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "kind", "term_id", "api_method", "term_key", "term_name"),
+    [
+        ("category_31", "category", 31, "category_songs", "category", "پاپ"),
+        ("genre_42", "genre", 42, "genre_songs", "term", "راک"),
+        ("mood_53", "mood", 53, "mood_songs", "term", "شاد"),
+    ],
+)
+async def test_channel_term_deep_links_open_the_exact_oldest_first_list(
+    monkeypatch, payload, kind, term_id, api_method, term_key, term_name
+):
+    user = SimpleNamespace(id=123, first_name="کاربر", username="", last_name="")
+    message = SimpleNamespace(reply_text=AsyncMock())
+    chat = SimpleNamespace(send_action=AsyncMock())
+    update = SimpleNamespace(
+        callback_query=None,
+        effective_user=user,
+        effective_chat=chat,
+        effective_message=message,
+        message=message,
+    )
+    context = SimpleNamespace(args=[payload], user_data={})
+    monkeypatch.setattr(start, "is_blocked", AsyncMock(return_value=False))
+    request = AsyncMock(return_value={
+        term_key: {"id": term_id, "name": term_name},
+        "results": [{"id": 81, "song": "اثر نمونه", "artist": "هنرمند", "type": "آهنگ"}],
+        "total": 1,
+        "page": 1,
+        "per_page": 5,
+    })
+    monkeypatch.setattr(browse.api, api_method, request)
+
+    await start.start_handler(update, context)
+
+    request.assert_awaited_once_with(term_id, page=1, per_page=5, sort="oldest")
+    chat.send_action.assert_awaited_once_with("typing")
+    message.reply_text.assert_awaited_once()
+    text = message.reply_text.await_args.args[0]
+    assert term_name in text
+    assert "اثر نمونه" in text
+    assert "از قدیمی به جدید" in text
 
 
 @pytest.mark.asyncio

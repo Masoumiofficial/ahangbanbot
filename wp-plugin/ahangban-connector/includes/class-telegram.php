@@ -290,39 +290,145 @@ class AhangBan_Telegram {
         return implode( ' ', array_values( array_unique( $hashtags ) ) );
     }
 
+    private static function channel_bot_username() {
+        $username = ltrim( trim( (string) AhangBan_Settings::get_bot_username() ), '@' );
+        return preg_match( '/^[A-Za-z0-9_]{5,32}$/', $username ) ? $username : '';
+    }
+
+    /** Build linked labels only from term IDs and names returned by the real WordPress taxonomies. */
+    private static function channel_term_section( $song, $max_length ) {
+        $username = self::channel_bot_username();
+        $definitions = array(
+            'categories' => array( 'payload' => 'category', 'label' => '🗂 دسته' ),
+            'genres' => array( 'payload' => 'genre', 'label' => '🎼 ژانر' ),
+            'moods' => array( 'payload' => 'mood', 'label' => '🎭 حال‌وهوا' ),
+        );
+        $groups = array();
+        foreach ( $definitions as $key => $definition ) {
+            if ( empty( $song[ $key ] ) || ! is_array( $song[ $key ] ) ) { continue; }
+            $entries = array();
+            $seen = array();
+            foreach ( $song[ $key ] as $term ) {
+                if ( ! is_array( $term ) ) { continue; }
+                $term_id = (int) ( $term['id'] ?? $term['term_id'] ?? 0 );
+                $name = trim( wp_strip_all_tags( (string) ( $term['name'] ?? '' ) ) );
+                if ( $term_id < 1 || '' === $name || isset( $seen[ $term_id ] ) ) { continue; }
+                $seen[ $term_id ] = true;
+                $label = self::esc( $name );
+                if ( '' !== $username ) {
+                    $url = esc_url(
+                        'https://t.me/' . rawurlencode( $username ) . '?start=' . $definition['payload'] . '_' . $term_id,
+                        array( 'https' )
+                    );
+                    if ( $url ) { $label = '<a href="' . $url . '">' . $label . '</a>'; }
+                }
+                $entries[] = $label;
+            }
+            if ( $entries ) { $groups[] = array( 'label' => $definition['label'], 'entries' => $entries ); }
+        }
+        if ( ! $groups || (int) $max_length < 1 ) { return ''; }
+
+        $selected = array_fill( 0, count( $groups ), 0 );
+        $build = static function ( $counts ) use ( $groups ) {
+            $lines = array();
+            foreach ( $groups as $index => $group ) {
+                $count = (int) ( $counts[ $index ] ?? 0 );
+                if ( $count < 1 ) { continue; }
+                $lines[] = '<b>' . $group['label'] . ':</b> ' . implode( '، ', array_slice( $group['entries'], 0, $count ) );
+            }
+            return implode( "\n", $lines );
+        };
+
+        // First reserve one real term from each taxonomy; then use any remaining room for additional terms.
+        foreach ( $groups as $index => $group ) {
+            $selected[ $index ] = 1;
+            if ( self::text_length( $build( $selected ) ) > (int) $max_length ) { $selected[ $index ] = 0; }
+        }
+        foreach ( $groups as $index => $group ) {
+            while ( $selected[ $index ] < count( $group['entries'] ) ) {
+                ++$selected[ $index ];
+                if ( self::text_length( $build( $selected ) ) > (int) $max_length ) {
+                    --$selected[ $index ];
+                    break;
+                }
+            }
+        }
+        return $build( $selected );
+    }
+
+    /** Fit a plain-text/escaped prefix without cutting an HTML entity or anchor in half. */
+    private static function channel_fit_plain_prefix( $prefix, $limit ) {
+        $limit = max( 0, (int) $limit );
+        if ( self::text_length( $prefix ) <= $limit ) { return $prefix; }
+        $plain = html_entity_decode( (string) $prefix, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        $low = 0;
+        $high = min( self::text_length( $plain ), $limit );
+        $best = '';
+        // Re-escaping can expand &, quotes, and angle brackets, so fit the rendered markup too.
+        while ( $low <= $high ) {
+            $middle = (int) floor( ( $low + $high ) / 2 );
+            $candidate = self::esc( self::text_limit( $plain, $middle ) );
+            if ( self::text_length( $candidate ) <= $limit ) {
+                $best = $candidate;
+                $low = $middle + 1;
+            } else {
+                $high = $middle - 1;
+            }
+        }
+        return $best;
+    }
+
     private static function channel_caption( $song ) {
-        $title = self::esc( self::text_limit( $song['song'] ?? $song['title'] ?? 'آهنگ جدید', 100 ) );
+        $title_text = trim( wp_strip_all_tags( (string) ( $song['song'] ?? $song['title'] ?? 'آهنگ جدید' ) ) );
+        if ( '' === $title_text ) { $title_text = 'آهنگ جدید'; }
+        $title = self::esc( self::text_limit( $title_text, 100 ) );
         $artist = self::esc( self::channel_artist_text( $song ) );
-        $hashtags = self::channel_artist_hashtags( $song );
+        $hashtags = self::text_limit( self::channel_artist_hashtags( $song ), 160 );
         $post_id = (int) ( $song['id'] ?? 0 );
         $permalink = esc_url( $song['permalink'] ?? '', array( 'http', 'https' ) );
+        // Avoid allowing an unusually long/corrupt URL to consume the Telegram caption limit.
+        if ( self::text_length( $permalink ) > 240 ) { $permalink = ''; }
 
-        $prefix = '';
-        if ( '' !== $artist ) { $prefix .= "🗣 {$artist}\n\n"; }
-        $prefix .= "🎵 {$title}";
-        if ( '' !== $hashtags ) { $prefix .= "\n\n🎤 {$hashtags}"; }
+        $base_prefix = '';
+        if ( '' !== $artist ) { $base_prefix .= "🗣 {$artist}\n\n"; }
+        $base_prefix .= "🎵 {$title}";
+        $hashtag_section = '' !== $hashtags ? "🎤 {$hashtags}" : '';
 
         $id_section = '';
         if ( $post_id > 0 ) {
             $id_section = "\n\n🔖 شناسه اثر:\n\n#AhangBan_" . $post_id;
         }
         $link_section = "\n\n🔗 " . ( $permalink ? '<a href="' . $permalink . '">مشاهده صفحه رسمی</a>' : 'مشاهده صفحه رسمی' );
-        $footer = AhangBan_Settings::get_channel_caption_footer();
-        $footer_section = '' !== $footer ? "\n\n" . self::esc( $footer ) : '';
+        $footer = self::text_limit( AhangBan_Settings::get_channel_caption_footer(), 180 );
+        $footer = self::channel_fit_plain_prefix( self::esc( $footer ), 180 );
+        $footer_section = '' !== $footer ? "\n\n" . $footer : '';
         $brand_section = "\n\n🆔️ @Ahangban_ir 💙";
+        $fixed = $id_section . $link_section . $footer_section . $brand_section;
+        $prefix_limit = max( 0, 900 - self::text_length( $fixed ) );
 
-        if ( '' !== $id_section ) {
-            // Reserve space for the post-ID section and fixed footer so the searchable hashtag is never clipped.
-            $fixed_length = self::text_length( $id_section . $link_section . $footer_section . $brand_section );
-            $prefix = self::text_limit( $prefix, max( 0, 900 - $fixed_length ) );
-            return $prefix . $id_section . $link_section . $footer_section . $brand_section;
+        // Reserve the full escaped title/artist (at least 100 chars) and searchable hashtag before adding links.
+        $base_reserve = min( max( 100, self::text_length( $base_prefix ) ), $prefix_limit );
+        $hashtag_reserve = '' !== $hashtag_section ? self::text_length( $hashtag_section ) + 2 : 0;
+        $term_budget = max( 0, $prefix_limit - $base_reserve - $hashtag_reserve - 2 );
+        $term_section = self::channel_term_section( $song, $term_budget );
+        $term_part = '' !== $term_section ? "\n\n" . $term_section : '';
+        $hashtags_part = '' !== $hashtag_section ? "\n\n" . $hashtag_section : '';
+        $base_budget = max( 0, $prefix_limit - self::text_length( $term_part . $hashtags_part ) );
+        $base_prefix = self::channel_fit_plain_prefix( $base_prefix, $base_budget );
+        $prefix = $base_prefix . $term_part . $hashtags_part;
+
+        $caption = $prefix . $fixed;
+        if ( self::text_length( $caption ) > 900 ) {
+            // Defensive fallback: keep fixed sections and a valid, entity-safe text prefix.
+            $prefix = self::channel_fit_plain_prefix( $base_prefix, max( 0, 900 - self::text_length( $fixed ) ) );
+            $caption = $prefix . $fixed;
         }
-        return self::text_limit( $prefix . $link_section . $footer_section . $brand_section, 900 );
+        return $caption;
     }
 
     private static function channel_keyboard( $song ) {
         $rows = array();
-        $username = AhangBan_Settings::get_bot_username();
+        $username = self::channel_bot_username();
         $song_id = (int) ( $song['id'] ?? 0 );
         if ( '' !== $username && $song_id > 0 ) {
             $rows[] = array( array( 'text' => '🎧 مشاهده و دریافت در ربات', 'url' => 'https://t.me/' . rawurlencode( $username ) . '?start=song_' . $song_id ) );

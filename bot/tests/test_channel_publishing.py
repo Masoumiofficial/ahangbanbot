@@ -91,16 +91,33 @@ def test_channel_publish_preview_uses_requested_layout_and_escapes_post_content(
         "song": '<b>عنوان</b>',
         "artist": "A&B",
         "artists": [{"name": "مهدی جهانی"}],
+        "categories": [{"id": 31, "name": "پاپ & R&B", "bot_url": "https://t.me/ahangbanbot?start=category_31"}],
+        "genres": [{"id": 42, "name": "راک", "bot_url": "https://t.me/ahangbanbot?start=genre_42"}],
+        "moods": [{"id": 53, "name": "شاد", "bot_url": "https://t.me/ahangbanbot?start=mood_53"}],
         "permalink": "https://example.org/song/12?a=1&b=2",
     })
     assert "&lt;b&gt;عنوان&lt;/b&gt;" in preview
     assert "A&amp;B" in preview
     assert "🎤 #مهدی_جهانی" in preview
+    assert '<a href="https://t.me/ahangbanbot?start=category_31">پاپ &amp; R&amp;B</a>' in preview
+    assert '<a href="https://t.me/ahangbanbot?start=genre_42">راک</a>' in preview
+    assert '<a href="https://t.me/ahangbanbot?start=mood_53">شاد</a>' in preview
     assert 'href="https://example.org/song/12?a=1&amp;b=2"' in preview
     assert "🔗 <a" in preview
     assert "🆔️ @Ahangban_ir 💙" in preview
     assert "اگر پیش‌نمایش ویس در تنظیمات WordPress روشن باشد" in preview
     assert "<b>عنوان</b>" not in preview
+
+
+def test_channel_publish_preview_does_not_trust_term_links_from_api_payload():
+    preview = _channel_publish_preview({
+        "id": 13,
+        "song": "عنوان",
+        "categories": [{"id": 31, "name": "<b>پاپ</b>", "bot_url": "javascript:alert(1)"}],
+    })
+    assert "<b>پاپ</b>" not in preview
+    assert "&lt;b&gt;پاپ&lt;/b&gt;" in preview
+    assert "javascript:" not in preview
 
 
 @pytest.mark.asyncio

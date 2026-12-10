@@ -1,10 +1,12 @@
 import logging
 import time
+
 from telegram import Update
 from telegram.ext import ContextTypes
+
 from ..config import is_admin
 from ..db import is_blocked
-from ..utils.formatters import welcome_text, help_text
+from ..utils.formatters import help_text, welcome_text
 from ..utils.keyboards import main_inline
 
 log = logging.getLogger("ahangban.start")
@@ -19,13 +21,18 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await is_blocked(user.id):
         await update.message.reply_text("⛔ شما مسدود شده‌اید. برای پشتیبانی پیام دهید: @ahangban_support")
         return
-    # Channel posts can deep-link directly to a real, published WordPress item.
+    # Channel posts can deep-link to a song or an exact WordPress category/genre/mood term.
     if context.args and len(context.args) == 1:
         import re
         match = re.fullmatch(r"song_([1-9][0-9]*)", context.args[0])
         if match:
             from .song import _show_song
             await _show_song(update, context, int(match.group(1)), edit=False)
+            return
+        match = re.fullmatch(r"(category|genre|mood)_([1-9][0-9]{0,18})", context.args[0])
+        if match:
+            from .browse import open_browse_term
+            await open_browse_term(update, match.group(1), int(match.group(2)))
             return
 
     name = user.first_name or ""

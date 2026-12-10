@@ -419,10 +419,35 @@ class AhangBan_Search {
         }
     }
 
+    /** Return only the actual category/genre/mood terms assigned to one published music post. */
+    private static function get_channel_taxonomy_terms( $post_id, $taxonomy ) {
+        $payloads = array( 'category' => 'category', 'tara_genre' => 'genre', 'tara_mood' => 'mood' );
+        if ( ! isset( $payloads[ $taxonomy ] ) || ! taxonomy_exists( $taxonomy ) ) { return array(); }
+        $payload = $payloads[ $taxonomy ];
+        $terms = get_the_terms( (int) $post_id, $taxonomy );
+        if ( ! $terms || is_wp_error( $terms ) ) { return array(); }
+
+        $username = ltrim( trim( (string) AhangBan_Settings::get_bot_username() ), '@' );
+        if ( ! preg_match( '/^[A-Za-z0-9_]{5,32}$/', $username ) ) { $username = ''; }
+        $results = array();
+        foreach ( $terms as $term ) {
+            $term_id = (int) ( $term->term_id ?? 0 );
+            $name = trim( (string) ( $term->name ?? '' ) );
+            if ( $term_id < 1 || '' === $name ) { continue; }
+            $bot_url = '';
+            if ( '' !== $username ) {
+                $bot_url = esc_url_raw( 'https://t.me/' . rawurlencode( $username ) . '?start=' . $payload . '_' . $term_id, array( 'https' ) );
+            }
+            $results[] = array( 'id' => $term_id, 'name' => $name, 'bot_url' => $bot_url );
+        }
+        return $results;
+    }
+
     public static function get_single( $id ) {
         $id = (int) $id;
         if ( $id <= 0 ) { return null; }
-        $cache_key = AhangBan_Cache::make_key( 'song', array( 'id' => $id ) );
+        $cache_username = ltrim( trim( (string) AhangBan_Settings::get_bot_username() ), '@' );
+        $cache_key = AhangBan_Cache::make_key( 'song', array( 'id' => $id, 'bot_username' => $cache_username ) );
         $cached = AhangBan_Cache::get( $cache_key );
         if ( false !== $cached ) { return $cached; }
 
@@ -433,6 +458,9 @@ class AhangBan_Search {
         update_postmeta_cache( array( $id ) );
         $data = self::format_post( $post );
         if ( ! $data ) { return null; }
+        $data['categories'] = self::get_channel_taxonomy_terms( $id, 'category' );
+        $data['genres'] = self::get_channel_taxonomy_terms( $id, 'tara_genre' );
+        $data['moods'] = self::get_channel_taxonomy_terms( $id, 'tara_mood' );
 
         // Lyrics
         $lyrics = '';

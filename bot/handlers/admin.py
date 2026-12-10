@@ -4,6 +4,7 @@ import logging
 import re
 import time
 import unicodedata
+from urllib.parse import urlsplit
 
 import aiosqlite
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -108,6 +109,56 @@ def _channel_artist_hashtags(song: dict) -> str:
     return " ".join(dict.fromkeys(tags))
 
 
+def _channel_term_lines(song: dict) -> list[str]:
+    definitions = (
+        ("categories", "category", "🗂 دسته"),
+        ("genres", "genre", "🎼 ژانر"),
+        ("moods", "mood", "🎭 حال‌وهوا"),
+    )
+    lines = []
+    for key, payload_kind, label in definitions:
+        terms = song.get(key)
+        if not isinstance(terms, list):
+            continue
+        entries = []
+        seen = set()
+        for term in terms:
+            if not isinstance(term, dict):
+                continue
+            try:
+                term_id = int(term.get("id") or term.get("term_id") or 0)
+            except (TypeError, ValueError):
+                continue
+            name = str(term.get("name") or "").strip()
+            if term_id <= 0 or not name or term_id in seen:
+                continue
+            seen.add(term_id)
+            safe_name = html.escape(name[:80], quote=False)
+            bot_url = str(term.get("bot_url") or "").strip()
+            try:
+                parsed = urlsplit(bot_url)
+                username = parsed.path.lstrip("/")
+                valid_link = (
+                    parsed.scheme == "https"
+                    and parsed.netloc == "t.me"
+                    and re.fullmatch(r"[A-Za-z0-9_]{5,32}", username)
+                    and parsed.query == f"start={payload_kind}_{term_id}"
+                    and not parsed.fragment
+                )
+            except ValueError:
+                valid_link = False
+            if valid_link:
+                safe_url = html.escape(bot_url, quote=True)
+                entries.append(f'<a href="{safe_url}">{safe_name}</a>')
+            else:
+                entries.append(safe_name)
+            if len(entries) >= 5:
+                break
+        if entries:
+            lines.append(f"{label}: {', '.join(entries)}")
+    return lines
+
+
 def _channel_publish_preview(song: dict) -> str:
     post_id = int(song.get("id") or 0)
     title = html.escape(str(song.get("song") or song.get("title") or f"اثر #{post_id}")[:180])
@@ -119,6 +170,8 @@ def _channel_publish_preview(song: dict) -> str:
     if artist:
         lines.extend([f"🗣 {artist}", ""])
     lines.append(f"🎵 {title}")
+    for term_line in _channel_term_lines(song):
+        lines.extend(["", term_line])
     if hashtags:
         lines.extend(["", f"🎤 {hashtags}"])
     if permalink.startswith(("https://", "http://")):
