@@ -11,9 +11,9 @@ from bot.handlers.account import (
     account_saved_handler,
     account_unlink_handler,
 )
-from bot.handlers.browse import latest_handler
-from bot.main import build_app
+from bot.handlers.browse import categories_handler, latest_handler, oldest_handler
 from bot.handlers.search import search_text_handler
+from bot.main import build_app
 
 
 def test_account_commands_and_plain_text_link_handler_are_registered_in_order():
@@ -34,6 +34,8 @@ def test_account_commands_and_plain_text_link_handler_are_registered_in_order():
     assert commands["feed"] is account_feed_handler
     assert commands["unlink"] is account_unlink_handler
     assert commands["new"] is latest_handler
+    assert commands["oldest"] is oldest_handler
+    assert commands["categories"] is categories_handler
 
     text_handlers = [handler for handler in app.handlers[0] if isinstance(handler, MessageHandler)]
     assert len(text_handlers) == 2

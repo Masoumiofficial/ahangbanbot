@@ -297,8 +297,28 @@ class AhangBanAPI:
     async def artist(self, identifier: str, page: int = 1, per_page: int = 5, sort: str = "new") -> dict:
         return await self._request("GET", f"artist/{identifier}", {"page": page, "per_page": per_page, "sort": sort})
 
-    async def latest(self, page: int = 1, per_page: int = 5) -> dict:
-        return await self._request("GET", "latest", {"page": page, "per_page": per_page})
+    async def latest(self, page: int = 1, per_page: int = 5, sort: str = "newest") -> dict:
+        """Browse by WordPress post publication date, independent of a song's release-date metadata."""
+        sort = sort if sort in {"oldest", "newest"} else "newest"
+        return await self._request("GET", "latest", {"page": page, "per_page": per_page, "sort": sort})
+
+    async def categories(self) -> dict:
+        """List non-empty WordPress categories that contain published music posts."""
+        return await self._request("GET", "categories")
+
+    async def category_songs(
+        self, category_id: int, page: int = 1, per_page: int = 5, sort: str = "oldest"
+    ) -> dict:
+        """List published music from an existing WordPress category, ordered by post date."""
+        category_id = int(category_id)
+        if category_id <= 0:
+            raise ValueError("شناسهٔ دسته‌بندی باید عددی مثبت باشد.")
+        sort = sort if sort in {"oldest", "newest"} else "oldest"
+        return await self._request(
+            "GET",
+            f"categories/{category_id}/songs",
+            {"page": page, "per_page": per_page, "sort": sort},
+        )
 
     async def popular(self, page: int = 1, per_page: int = 5) -> dict:
         return await self._request("GET", "popular", {"page": page, "per_page": per_page})

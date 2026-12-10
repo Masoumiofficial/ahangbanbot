@@ -62,7 +62,15 @@ from .handlers.artist import (
     artist_unfollow_callback,
     artists_list_handler,
 )
-from .handlers.browse import browse_callback, latest_handler, popular_handler
+from .handlers.browse import (
+    browse_callback,
+    categories_callback,
+    categories_handler,
+    category_songs_callback,
+    latest_handler,
+    oldest_handler,
+    popular_handler,
+)
 from .handlers.radio import radio_handler, radio_post_handler
 from .handlers.search import (
     search_command,
@@ -203,6 +211,8 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("latest", account_feed_handler))
     app.add_handler(CommandHandler("feed", account_feed_handler))
     app.add_handler(CommandHandler("new", latest_handler))
+    app.add_handler(CommandHandler("oldest", oldest_handler))
+    app.add_handler(CommandHandler("categories", categories_handler))
     app.add_handler(CommandHandler("me", account_me_handler))
     app.add_handler(CommandHandler("saved", account_saved_handler))
     app.add_handler(CommandHandler("follows", account_follows_handler))
@@ -252,6 +262,8 @@ def build_app() -> Application:
     app.add_handler(CallbackQueryHandler(artist_unfollow_callback, pattern=r"^artist_unfollow:\d+:\d+$"))
     app.add_handler(CallbackQueryHandler(artist_callback, pattern=r"^artist:.+"))
     app.add_handler(CallbackQueryHandler(artists_list_handler, pattern=r"^artists:(page|letter):.*"))
+    app.add_handler(CallbackQueryHandler(categories_callback, pattern=r"^categories:page:\d+$"))
+    app.add_handler(CallbackQueryHandler(category_songs_callback, pattern=r"^category:\d+:\d+$"))
     app.add_handler(CallbackQueryHandler(browse_callback, pattern=r"^browse:.*"))
     app.add_handler(CallbackQueryHandler(search_pagination_callback, pattern=r"^search:\d+:.*"))
     app.add_handler(CallbackQueryHandler(help_callback, pattern=r"^help$"))

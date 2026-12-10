@@ -28,6 +28,10 @@ def main_inline(is_admin: bool = False) -> InlineKeyboardMarkup:
             InlineKeyboardButton("🔥 محبوب‌ترین‌ها", callback_data="browse:popular:1"),
         ],
         [
+            InlineKeyboardButton("🕰 قدیم به جدید", callback_data="browse:oldest:1"),
+            InlineKeyboardButton("🗂 دسته‌بندی آثار", callback_data="categories:page:1"),
+        ],
+        [
             InlineKeyboardButton("👤 جست‌وجوی خواننده", callback_data="prompt:artist"),
             InlineKeyboardButton("🎤 همهٔ خوانندگان", callback_data="artists:page:1"),
         ],
