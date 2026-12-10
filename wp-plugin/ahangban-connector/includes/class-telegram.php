@@ -2,8 +2,8 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * AhangBan Telegram — وب‌هوک PHP داخل وردپرس (بدون نیاز به سرور جدا)
- * برای هاست اشتراکی دایرکت‌ادمین: کافیست وب‌هوک ست شود، پیام‌ها مستقیم روی همین هاست هندل می‌شوند.
+ * AhangBan Telegram — وب‌هوک یا polling زمان‌بندی‌شدهٔ PHP داخل وردپرس (بدون نیاز به سرور جدا)
+ * برای هاست اشتراکی: دریافت update می‌تواند از مسیر وب‌هوک یا Cron Job خروجی انجام شود.
  */
 class AhangBan_Telegram {
     const NS = 'ahangban/v1';
@@ -12,9 +12,19 @@ class AhangBan_Telegram {
     const CHANNEL_PREVIEW_SECONDS = 60;
     const CHANNEL_PREVIEW_STATUS_META = '_ahangban_tg_channel_preview_status';
     const BROADCAST_BATCH = 5;
+    const WP_POLL_HOOK = 'ahangban_bot_poll_updates';
+    const WP_POLL_SCHEDULE = 'ahangban_every_30_seconds';
+    const WP_POLL_INTERVAL = 30;
+    const WP_POLL_STALE_SECONDS = 90;
+    const WP_POLL_OFFSET_OPTION = 'ahangban_telegram_poll_offset';
+    const WP_POLL_LAST_ATTEMPT_OPTION = 'ahangban_telegram_poll_last_attempt';
+    const WP_POLL_LAST_SUCCESS_OPTION = 'ahangban_telegram_poll_last_success';
+    const WP_POLL_LAST_ERROR_OPTION = 'ahangban_telegram_poll_last_error';
+    const WP_POLL_LOCK_OPTION = 'ahangban_telegram_poll_lock';
 
     public static function init() {
         self::maybe_install_tables();
+        add_filter( 'cron_schedules', array( __CLASS__, 'register_poll_schedule' ) );
         add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
         add_action( 'ahangban_bot_process_broadcast', array( __CLASS__, 'process_broadcast_batch' ), 10, 1 );
         // wp_after_insert_post runs after post metadata (including ACF musics_type/media fields) is saved.
@@ -22,6 +32,48 @@ class AhangBan_Telegram {
         add_action( 'ahangban_bot_send_channel_announcement', array( __CLASS__, 'send_channel_announcement' ), 10, 1 );
         add_action( 'ahangban_bot_send_channel_preview', array( __CLASS__, 'process_channel_preview' ), 10, 3 );
         add_action( 'ahangban_bot_process_update', array( __CLASS__, 'process_queued_update' ), 10, 1 );
+        add_action( self::WP_POLL_HOOK, array( __CLASS__, 'poll_telegram_updates' ) );
+        self::sync_poll_schedule();
+    }
+
+    public static function register_poll_schedule( $schedules ) {
+        if ( ! isset( $schedules[ self::WP_POLL_SCHEDULE ] ) ) {
+            $schedules[ self::WP_POLL_SCHEDULE ] = array(
+                'interval' => self::WP_POLL_INTERVAL,
+                'display' => 'AhangBan: every 30 seconds',
+            );
+        }
+        return $schedules;
+    }
+
+    private static function sync_poll_schedule() {
+        $next = wp_next_scheduled( self::WP_POLL_HOOK );
+        if ( 'wordpress_polling' !== AhangBan_Settings::get_mode() ) {
+            if ( false !== $next ) { wp_clear_scheduled_hook( self::WP_POLL_HOOK ); }
+            return;
+        }
+
+        // Replace the v1.6.4 one-minute recurrence when upgrading to the faster schedule.
+        if ( false !== $next ) {
+            $event = wp_get_scheduled_event( self::WP_POLL_HOOK );
+            if ( ! is_object( $event ) || self::WP_POLL_SCHEDULE !== (string) ( $event->schedule ?? '' ) ) {
+                wp_clear_scheduled_hook( self::WP_POLL_HOOK );
+                $next = false;
+            }
+        }
+
+        if ( false === $next ) {
+            $scheduled = wp_schedule_event( time() + 5, self::WP_POLL_SCHEDULE, self::WP_POLL_HOOK, array(), true );
+            if ( is_wp_error( $scheduled ) || false === $scheduled ) {
+                error_log( '[AhangBan Telegram] Could not schedule WordPress polling. Check WP-Cron configuration.' );
+            }
+        }
+    }
+
+    public static function deactivate() {
+        wp_clear_scheduled_hook( self::WP_POLL_HOOK );
+        delete_option( self::WP_POLL_LOCK_OPTION );
+        wp_cache_delete( self::WP_POLL_LOCK_OPTION, 'options' );
     }
 
     /** Only classify verified music records; never broadcast an arbitrary WordPress post. */
@@ -159,7 +211,44 @@ class AhangBan_Telegram {
             'preview_status' => $preview_status,
             'preview_sources' => in_array( $preview_status, array( 'unavailable', 'failed' ), true ) ? self::channel_preview_source_urls( $song ) : array(),
             'preview_duration' => AhangBan_Settings::is_channel_preview_enabled() ? AhangBan_Settings::get_channel_preview_seconds() : 0,
+            'preview_caption' => AhangBan_Settings::is_channel_preview_enabled() ? AhangBan_Settings::get_channel_voice_caption() : '',
         );
+    }
+
+    /** Publish one official radio link through the channel target configured in WordPress. */
+    public static function publish_radio_link() {
+        $target = AhangBan_Settings::normalize_channel_target( AhangBan_Settings::get_channel_target() );
+        if ( '' === $target ) {
+            return new WP_Error( 'channel_unconfigured', 'ابتدا کانال را در پیشخوان WordPress → آهنگ‌بان API تنظیم کنید.', array( 'status' => 409 ) );
+        }
+        if ( '' === AhangBan_Settings::get_bot_token() ) {
+            return new WP_Error( 'bot_unconfigured', 'توکن ربات در محیط PHP یا تنظیمات افزونه پیکربندی نشده است.', array( 'status' => 409 ) );
+        }
+
+        $radio_url = 'https://ahangban.ir/radio/';
+        $keyboard = array(
+            'inline_keyboard' => array(
+                array( array( 'text' => '▶️ شنیدن رادیوی آنلاین', 'url' => $radio_url ) ),
+            ),
+        );
+        $response = self::send(
+            $target,
+            "📻 رادیوی آنلاین آهنگ‌بان\n\nبرای شنیدن، دکمهٔ زیر را بزنید.",
+            $keyboard,
+            null
+        );
+        if ( is_wp_error( $response ) ) {
+            return new WP_Error( 'radio_link_delivery_unknown', 'نتیجهٔ ارسال لینک رادیو نامشخص است؛ کانال را بررسی کنید و از ارسال تکراری خودداری کنید.', array( 'status' => 502 ) );
+        }
+        if ( ! self::telegram_ok( $response ) ) {
+            return new WP_Error( 'radio_link_send_failed', 'تلگرام لینک رادیو را نپذیرفت؛ دسترسی ربات به کانال را بررسی کنید.', array( 'status' => 400 ) );
+        }
+
+        $message_id = (int) ( $response['result']['message_id'] ?? 0 );
+        if ( $message_id <= 0 ) {
+            return new WP_Error( 'radio_link_delivery_unknown', 'پاسخ تلگرام شناسهٔ پیام را نداشت؛ کانال را بررسی کنید و از ارسال تکراری خودداری کنید.', array( 'status' => 502 ) );
+        }
+        return array( 'status' => 'sent', 'message_id' => $message_id );
     }
 
     private static function mark_channel_announcement_sent( $post_id, $response ) {
@@ -201,25 +290,145 @@ class AhangBan_Telegram {
         return implode( ' ', array_values( array_unique( $hashtags ) ) );
     }
 
+    private static function channel_bot_username() {
+        $username = ltrim( trim( (string) AhangBan_Settings::get_bot_username() ), '@' );
+        return preg_match( '/^[A-Za-z0-9_]{5,32}$/', $username ) ? $username : '';
+    }
+
+    /** Build linked labels only from term IDs and names returned by the real WordPress taxonomies. */
+    private static function channel_term_section( $song, $max_length ) {
+        $username = self::channel_bot_username();
+        $definitions = array(
+            'categories' => array( 'payload' => 'category', 'label' => '🗂 دسته' ),
+            'genres' => array( 'payload' => 'genre', 'label' => '🎼 ژانر' ),
+            'moods' => array( 'payload' => 'mood', 'label' => '🎭 حال‌وهوا' ),
+        );
+        $groups = array();
+        foreach ( $definitions as $key => $definition ) {
+            if ( empty( $song[ $key ] ) || ! is_array( $song[ $key ] ) ) { continue; }
+            $entries = array();
+            $seen = array();
+            foreach ( $song[ $key ] as $term ) {
+                if ( ! is_array( $term ) ) { continue; }
+                $term_id = (int) ( $term['id'] ?? $term['term_id'] ?? 0 );
+                $name = trim( wp_strip_all_tags( (string) ( $term['name'] ?? '' ) ) );
+                if ( $term_id < 1 || '' === $name || isset( $seen[ $term_id ] ) ) { continue; }
+                $seen[ $term_id ] = true;
+                $label = self::esc( $name );
+                if ( '' !== $username ) {
+                    $url = esc_url(
+                        'https://t.me/' . rawurlencode( $username ) . '?start=' . $definition['payload'] . '_' . $term_id,
+                        array( 'https' )
+                    );
+                    if ( $url ) { $label = '<a href="' . $url . '">' . $label . '</a>'; }
+                }
+                $entries[] = $label;
+            }
+            if ( $entries ) { $groups[] = array( 'label' => $definition['label'], 'entries' => $entries ); }
+        }
+        if ( ! $groups || (int) $max_length < 1 ) { return ''; }
+
+        $selected = array_fill( 0, count( $groups ), 0 );
+        $build = static function ( $counts ) use ( $groups ) {
+            $lines = array();
+            foreach ( $groups as $index => $group ) {
+                $count = (int) ( $counts[ $index ] ?? 0 );
+                if ( $count < 1 ) { continue; }
+                $lines[] = '<b>' . $group['label'] . ':</b> ' . implode( '، ', array_slice( $group['entries'], 0, $count ) );
+            }
+            return implode( "\n", $lines );
+        };
+
+        // First reserve one real term from each taxonomy; then use any remaining room for additional terms.
+        foreach ( $groups as $index => $group ) {
+            $selected[ $index ] = 1;
+            if ( self::text_length( $build( $selected ) ) > (int) $max_length ) { $selected[ $index ] = 0; }
+        }
+        foreach ( $groups as $index => $group ) {
+            while ( $selected[ $index ] < count( $group['entries'] ) ) {
+                ++$selected[ $index ];
+                if ( self::text_length( $build( $selected ) ) > (int) $max_length ) {
+                    --$selected[ $index ];
+                    break;
+                }
+            }
+        }
+        return $build( $selected );
+    }
+
+    /** Fit a plain-text/escaped prefix without cutting an HTML entity or anchor in half. */
+    private static function channel_fit_plain_prefix( $prefix, $limit ) {
+        $limit = max( 0, (int) $limit );
+        if ( self::text_length( $prefix ) <= $limit ) { return $prefix; }
+        $plain = html_entity_decode( (string) $prefix, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        $low = 0;
+        $high = min( self::text_length( $plain ), $limit );
+        $best = '';
+        // Re-escaping can expand &, quotes, and angle brackets, so fit the rendered markup too.
+        while ( $low <= $high ) {
+            $middle = (int) floor( ( $low + $high ) / 2 );
+            $candidate = self::esc( self::text_limit( $plain, $middle ) );
+            if ( self::text_length( $candidate ) <= $limit ) {
+                $best = $candidate;
+                $low = $middle + 1;
+            } else {
+                $high = $middle - 1;
+            }
+        }
+        return $best;
+    }
+
     private static function channel_caption( $song ) {
-        $title = self::esc( self::text_limit( $song['song'] ?? $song['title'] ?? 'آهنگ جدید', 100 ) );
+        $title_text = trim( wp_strip_all_tags( (string) ( $song['song'] ?? $song['title'] ?? 'آهنگ جدید' ) ) );
+        if ( '' === $title_text ) { $title_text = 'آهنگ جدید'; }
+        $title = self::esc( self::text_limit( $title_text, 100 ) );
         $artist = self::esc( self::channel_artist_text( $song ) );
-        $hashtags = self::channel_artist_hashtags( $song );
+        $hashtags = self::text_limit( self::channel_artist_hashtags( $song ), 160 );
+        $post_id = (int) ( $song['id'] ?? 0 );
         $permalink = esc_url( $song['permalink'] ?? '', array( 'http', 'https' ) );
-        $caption = '';
-        if ( '' !== $artist ) { $caption .= "🗣 {$artist}\n\n"; }
-        $caption .= "🎵 {$title}";
-        if ( '' !== $hashtags ) { $caption .= "\n\n🎤 {$hashtags}"; }
-        $caption .= "\n\n🔗 " . ( $permalink ? '<a href="' . $permalink . '">مشاهده صفحه رسمی</a>' : 'مشاهده صفحه رسمی' );
-        $footer = AhangBan_Settings::get_channel_caption_footer();
-        if ( '' !== $footer ) { $caption .= "\n\n" . self::esc( $footer ); }
-        $caption .= "\n\n🆔️ @Ahangban_ir 💙";
-        return self::text_limit( $caption, 900 );
+        // Avoid allowing an unusually long/corrupt URL to consume the Telegram caption limit.
+        if ( self::text_length( $permalink ) > 240 ) { $permalink = ''; }
+
+        $base_prefix = '';
+        if ( '' !== $artist ) { $base_prefix .= "🗣 {$artist}\n\n"; }
+        $base_prefix .= "🎵 {$title}";
+        $hashtag_section = '' !== $hashtags ? "🎤 {$hashtags}" : '';
+
+        $id_section = '';
+        if ( $post_id > 0 ) {
+            $id_section = "\n\n🔖 شناسه اثر:\n\n#AhangBan_" . $post_id;
+        }
+        $link_section = "\n\n🔗 " . ( $permalink ? '<a href="' . $permalink . '">مشاهده صفحه رسمی</a>' : 'مشاهده صفحه رسمی' );
+        $footer = self::text_limit( AhangBan_Settings::get_channel_caption_footer(), 180 );
+        $footer = self::channel_fit_plain_prefix( self::esc( $footer ), 180 );
+        $footer_section = '' !== $footer ? "\n\n" . $footer : '';
+        $brand_section = "\n\n🆔️ @Ahangban_ir 💙";
+        $fixed = $id_section . $link_section . $footer_section . $brand_section;
+        $prefix_limit = max( 0, 900 - self::text_length( $fixed ) );
+
+        // Reserve the full escaped title/artist (at least 100 chars) and searchable hashtag before adding links.
+        $base_reserve = min( max( 100, self::text_length( $base_prefix ) ), $prefix_limit );
+        $hashtag_reserve = '' !== $hashtag_section ? self::text_length( $hashtag_section ) + 2 : 0;
+        $term_budget = max( 0, $prefix_limit - $base_reserve - $hashtag_reserve - 2 );
+        $term_section = self::channel_term_section( $song, $term_budget );
+        $term_part = '' !== $term_section ? "\n\n" . $term_section : '';
+        $hashtags_part = '' !== $hashtag_section ? "\n\n" . $hashtag_section : '';
+        $base_budget = max( 0, $prefix_limit - self::text_length( $term_part . $hashtags_part ) );
+        $base_prefix = self::channel_fit_plain_prefix( $base_prefix, $base_budget );
+        $prefix = $base_prefix . $term_part . $hashtags_part;
+
+        $caption = $prefix . $fixed;
+        if ( self::text_length( $caption ) > 900 ) {
+            // Defensive fallback: keep fixed sections and a valid, entity-safe text prefix.
+            $prefix = self::channel_fit_plain_prefix( $base_prefix, max( 0, 900 - self::text_length( $fixed ) ) );
+            $caption = $prefix . $fixed;
+        }
+        return $caption;
     }
 
     private static function channel_keyboard( $song ) {
         $rows = array();
-        $username = AhangBan_Settings::get_bot_username();
+        $username = self::channel_bot_username();
         $song_id = (int) ( $song['id'] ?? 0 );
         if ( '' !== $username && $song_id > 0 ) {
             $rows[] = array( array( 'text' => '🎧 مشاهده و دریافت در ربات', 'url' => 'https://t.me/' . rawurlencode( $username ) . '?start=song_' . $song_id ) );
@@ -528,6 +737,8 @@ class AhangBan_Telegram {
             'voice' => new CURLFile( $file['path'], 'audio/ogg', 'ahangban-preview.ogg' ),
             'reply_to_message_id' => (string) (int) $reply_to_message_id,
         );
+        $caption = AhangBan_Settings::get_channel_voice_caption();
+        if ( '' !== $caption ) { $fields['caption'] = $caption; }
         if ( is_array( $keyboard ) ) { $fields['reply_markup'] = wp_json_encode( $keyboard, JSON_UNESCAPED_UNICODE ); }
         $handle = curl_init( 'https://api.telegram.org/bot' . $token . '/sendVoice' );
         if ( false === $handle ) { return new WP_Error( 'telegram_voice_init', 'آغاز بارگذاری ویس در تلگرام ممکن نشد.' ); }
@@ -810,17 +1021,131 @@ class AhangBan_Telegram {
         }
     }
 
+    private static function acquire_wp_poll_lock() {
+        global $wpdb;
+        $now = time();
+        $key = self::WP_POLL_LOCK_OPTION;
+        $wpdb->query( $wpdb->prepare(
+            "DELETE FROM {$wpdb->options} WHERE option_name = %s AND CAST(option_value AS UNSIGNED) < %d",
+            $key,
+            $now
+        ) );
+        wp_cache_delete( $key, 'options' );
+        return add_option( $key, $now + 90, '', false );
+    }
+
+    private static function release_wp_poll_lock() {
+        delete_option( self::WP_POLL_LOCK_OPTION );
+        wp_cache_delete( self::WP_POLL_LOCK_OPTION, 'options' );
+    }
+
+    private static function record_wp_poll_error( $message ) {
+        $message = sanitize_text_field( (string) $message );
+        $token = AhangBan_Settings::get_bot_token();
+        $secret = AhangBan_Settings::get_bot_secret();
+        if ( '' !== $token ) { $message = str_replace( $token, '[redacted]', $message ); }
+        if ( '' !== $secret ) { $message = str_replace( $secret, '[redacted]', $message ); }
+        $message = function_exists( 'mb_substr' ) ? mb_substr( $message, 0, 500, 'UTF-8' ) : substr( $message, 0, 500 );
+        update_option( self::WP_POLL_LAST_ERROR_OPTION, $message, false );
+        error_log( '[AhangBan Telegram] WordPress polling failed: ' . $message );
+    }
+
+    /** Pull updates over an outbound HTTPS connection; persist before advancing Telegram's offset. */
+    public static function poll_telegram_updates() {
+        if ( 'wordpress_polling' !== AhangBan_Settings::get_mode() ) { return; }
+        update_option( self::WP_POLL_LAST_ATTEMPT_OPTION, time(), false );
+        if ( ! self::acquire_wp_poll_lock() ) { return; }
+
+        try {
+            if ( '' === AhangBan_Settings::get_bot_token() ) {
+                self::record_wp_poll_error( 'توکن ربات برای polling وردپرس تنظیم نشده است.' );
+                return;
+            }
+            $offset = max( 0, (int) get_option( self::WP_POLL_OFFSET_OPTION, 0 ) );
+            $response = self::api_call( 'getUpdates', array(
+                'offset' => $offset,
+                'limit' => 2,
+                'timeout' => 0,
+                'allowed_updates' => array( 'message', 'callback_query' ),
+            ), 10 );
+            if ( is_wp_error( $response ) ) {
+                self::record_wp_poll_error( $response->get_error_message() );
+                return;
+            }
+            if ( ! is_array( $response ) || empty( $response['ok'] ) || ! is_array( $response['result'] ?? null ) ) {
+                $description = is_array( $response ) ? (string) ( $response['description'] ?? 'پاسخ getUpdates نامعتبر است.' ) : 'پاسخ getUpdates نامعتبر است.';
+                self::record_wp_poll_error( $description );
+                return;
+            }
+
+            $next_offset = $offset;
+            $process_now = null;
+            foreach ( $response['result'] as $update ) {
+                if ( ! is_array( $update ) || ! array_key_exists( 'update_id', $update ) ) {
+                    self::record_wp_poll_error( 'ساختار update دریافتی از Telegram نامعتبر است؛ offset جلو نرفت.' );
+                    return;
+                }
+                $validated_id = filter_var( $update['update_id'], FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 0 ) ) );
+                if ( false === $validated_id ) {
+                    self::record_wp_poll_error( 'شناسهٔ update دریافتی از Telegram نامعتبر است؛ offset جلو نرفت.' );
+                    return;
+                }
+                $update_id = (int) $validated_id;
+                $payload = wp_json_encode( $update, JSON_UNESCAPED_UNICODE );
+                if ( ! is_string( $payload ) || '' === $payload ) {
+                    self::record_wp_poll_error( 'ذخیرهٔ payload دریافتی از Telegram ممکن نیست؛ offset جلو نرفت.' );
+                    return;
+                }
+                $queued = self::enqueue_update( $update_id, $payload );
+                if ( is_wp_error( $queued ) ) {
+                    self::record_wp_poll_error( $queued->get_error_message() );
+                    return;
+                }
+                if ( 'duplicate' !== ( $queued['status'] ?? '' ) ) {
+                    if ( ! self::schedule_update_worker( $update_id, (int) ( $queued['run_at'] ?? 0 ) ) ) {
+                        self::record_wp_poll_error( 'update ذخیره شد اما worker زمان‌بندی نشد؛ offset جلو نرفت.' );
+                        return;
+                    }
+                    // Process one update now for responsiveness; later items remain durable in WP-Cron.
+                    if ( null === $process_now && 'queued' === ( $queued['status'] ?? '' ) ) { $process_now = $update_id; }
+                }
+                $next_offset = max( $next_offset, $update_id + 1 );
+            }
+
+            if ( $next_offset > $offset ) {
+                update_option( self::WP_POLL_OFFSET_OPTION, $next_offset, false );
+                if ( (int) get_option( self::WP_POLL_OFFSET_OPTION, 0 ) !== $next_offset ) {
+                    self::record_wp_poll_error( 'updateها ذخیره شدند اما offset جدید در پایگاه داده ثبت نشد.' );
+                    return;
+                }
+            }
+            update_option( self::WP_POLL_LAST_SUCCESS_OPTION, time(), false );
+            update_option( self::WP_POLL_LAST_ERROR_OPTION, '', false );
+            if ( null !== $process_now ) { self::process_queued_update( $process_now ); }
+        } catch ( Throwable $e ) {
+            self::record_wp_poll_error( $e->getMessage() );
+        } finally {
+            self::release_wp_poll_lock();
+        }
+    }
+
     /** Read-only local queue diagnostics for administrators. */
     public static function get_local_queue_status() {
         global $wpdb;
         $table = self::updates_table();
         $send_error = get_transient( 'ahangban_tg_api_error_sendMessage' );
         $send_error = is_array( $send_error ) ? $send_error : array();
+        $poll_status = array(
+            'wordpress_polling_enabled' => 'wordpress_polling' === AhangBan_Settings::get_mode(),
+            'poll_last_attempt' => (int) get_option( self::WP_POLL_LAST_ATTEMPT_OPTION, 0 ),
+            'poll_last_success' => (int) get_option( self::WP_POLL_LAST_SUCCESS_OPTION, 0 ),
+            'poll_last_error' => (string) get_option( self::WP_POLL_LAST_ERROR_OPTION, '' ),
+        );
         $exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
         if ( self::SCHEMA_VERSION !== (string) get_option( 'ahangban_telegram_schema', '' ) || $table !== $exists ) {
-            return array( 'available' => false, 'queued' => 0, 'processing' => 0, 'failed' => 0, 'oldest_active_at' => 0, 'last_error' => '', 'last_send_error' => $send_error );
+            return array_merge( array( 'available' => false, 'queued' => 0, 'processing' => 0, 'failed' => 0, 'oldest_active_at' => 0, 'last_error' => '', 'last_send_error' => $send_error ), $poll_status );
         }
-        $status = array( 'available' => true, 'queued' => 0, 'processing' => 0, 'failed' => 0, 'oldest_active_at' => 0, 'last_error' => '', 'last_send_error' => $send_error );
+        $status = array_merge( array( 'available' => true, 'queued' => 0, 'processing' => 0, 'failed' => 0, 'oldest_active_at' => 0, 'last_error' => '', 'last_send_error' => $send_error ), $poll_status );
         $rows = $wpdb->get_results( "SELECT status,COUNT(*) AS total FROM {$table} GROUP BY status", ARRAY_A );
         foreach ( (array) $rows as $row ) {
             $key = (string) ( $row['status'] ?? '' );
@@ -1017,7 +1342,7 @@ class AhangBan_Telegram {
         if ( ! preg_match( '/^\d{6,}:[A-Za-z0-9_-]{20,}$/', $token ) ) {
             return new WP_Error( 'invalid_token', 'فرمت توکن ربات نامعتبر است.' );
         }
-        if ( ! in_array( $method, array( 'sendMessage', 'sendChatAction', 'sendPhoto', 'sendAudio', 'sendVideo', 'sendDocument', 'answerCallbackQuery', 'editMessageText', 'editMessageCaption' ), true ) ) {
+        if ( ! in_array( $method, array( 'sendMessage', 'sendChatAction', 'sendPhoto', 'sendAudio', 'sendVideo', 'sendDocument', 'answerCallbackQuery', 'editMessageText', 'editMessageCaption', 'getUpdates' ), true ) ) {
             return new WP_Error( 'invalid_method', 'عملیات تلگرام نامعتبر است.' );
         }
         $url = 'https://api.telegram.org/bot' . $token . '/' . $method;
@@ -1416,6 +1741,11 @@ class AhangBan_Telegram {
                 case '/start': self::handle_start( $chat, $msg, $arg ); return;
                 case '/help': self::handle_help( $chat, $from_id ); return;
                 case '/ping': self::handle_ping( $chat ); return;
+                case '/news': self::handle_news( $chat ); return;
+                case '/biography':
+                case '/bio':
+                    if ( '' === $arg ) { self::handle_biography_index( $chat ); return; }
+                    self::handle_biography_search( $chat, $arg ); return;
                 case '/latest': self::handle_latest( $chat, 1 ); return;
                 case '/popular': self::handle_popular( $chat, 1 ); return;
                 case '/search':
@@ -1480,13 +1810,20 @@ class AhangBan_Telegram {
             return str_replace( '%first_name%', self::esc( trim( (string) $name ) ), $text );
         }
         $n = $name ? ' ' . self::esc( $name ) : '';
-        return "سلام{$n} عزیز! 👋\n\nبه <b>ربات رسمی آهنگ‌بان</b> خوش آمدید 🎶\nاینجا جدیدترین آهنگ‌ها را جست‌وجو، گوش دهید و دانلود کنید — مستقیم از آرشیو واقعی سایت.\n\n✨ امکانات:\n• 🔍 جست‌وجو بر اساس نام آهنگ یا خواننده\n• 🎤 مرور همهٔ خوانندگان الفبایی\n• 🆕 جدیدترین و 🔥 محبوب‌ترین\n• 💿 کیفیت ۱۲۸/۳۲۰ + ویدیو\n• 📝 متن ترانه و آثار مرتبط\n\nنام آهنگ یا خواننده را بنویسید یا یکی از دکمه‌ها را بزنید.";
+        return "سلام{$n} عزیز! 👋\n\nبه <b>ربات رسمی آهنگ‌بان</b> خوش آمدید 🎶\nاینجا جدیدترین آهنگ‌ها را جست‌وجو، گوش دهید و دانلود کنید — مستقیم از آرشیو واقعی سایت.\n\n✨ امکانات:\n• 🔍 جست‌وجو بر اساس نام آهنگ یا خواننده\n• 🎤 مرور همهٔ خوانندگان الفبایی\n• 🆕 جدیدترین و 🔥 محبوب‌ترین\n• 💿 کیفیت ۱۲۸/۳۲۰ + ویدیو\n• 📰 اخبار آهنگ‌بان\n• 📖 بیوگرافی کامل هنرمندان از کارت خواننده\n• 📝 متن ترانه و آثار مرتبط\n\nنام آهنگ یا خواننده را بنویسید یا یکی از دکمه‌ها را بزنید.";
     }
 
     private static function help_text() {
         $custom = AhangBan_Settings::get_bot_help_message();
         if ( '' !== $custom ) { return self::esc( $custom ); }
-        return "ℹ️ <b>راهنمای ربات آهنگ‌بان</b>\n\n🔍 <b>جست‌وجو:</b> نام آهنگ/خواننده را تایپ کن.\n🎤 <b>فهرست خوانندگان:</b> دکمهٔ «فهرست خوانندگان».\n🆕 <b>جدیدترین / محبوب:</b> آخرین یا پرشنونده‌ترین.\n🎵 <b>کارت آهنگ:</b> کاور + کیفیت‌ها + متن + صفحه سایت.\n\n📌 دستورات:\n/start — شروع\n/search &lt;عبارت&gt;\n/latest — جدیدترین\n/popular — محبوب‌ترین\n/artist &lt;نام&gt;\n/help\n/ping\n\n🔗 https://ahangban.ir";
+        return "ℹ️ <b>راهنمای ربات آهنگ‌بان</b>\n\n"
+            . "🔍 <b>جست‌وجو:</b> نام آهنگ/خواننده را تایپ کن.\n"
+            . "🎤 <b>فهرست خوانندگان:</b> دکمهٔ «فهرست خوانندگان».\n"
+            . "📖 <b>بیوگرافی:</b> از کارت هنرمند «بیوگرافی کامل» را بزن یا /biography نام هنرمند را بفرست.\n"
+            . "📰 <b>اخبار:</b> /news بخش رسمی اخبار آهنگ‌بان را باز می‌کند.\n"
+            . "🆕 <b>جدیدترین / محبوب:</b> آخرین یا پرشنونده‌ترین.\n"
+            . "🎵 <b>کارت آهنگ:</b> کاور + کیفیت‌ها + متن + صفحه سایت.\n\n"
+            . "📌 دستورات:\n/start — شروع\n/news — اخبار\n/biography [نام هنرمند] — فهرست یا بیوگرافی کامل\n/search &lt;عبارت&gt;\n/latest — جدیدترین\n/popular — محبوب‌ترین\n/artist &lt;نام&gt;\n/help\n/ping\n\n🔗 https://ahangban.ir";
     }
 
     private static function main_kb( $is_admin = false ) {
@@ -1510,6 +1847,10 @@ class AhangBan_Telegram {
             $artists[] = array( 'text' => '🎤 همهٔ خوانندگان', 'callback_data' => 'artists:page:1' );
         }
         if ( $artists ) { $rows[] = $artists; }
+        $rows[] = array(
+            array( 'text' => '📰 اخبار', 'url' => 'https://ahangban.ir/news/' ),
+            array( 'text' => '📖 بیوگرافی هنرمندان', 'url' => 'https://ahangban.ir/biography/' ),
+        );
         if ( AhangBan_Settings::is_menu_item_enabled( 'help' ) ) {
             $rows[] = array( array( 'text' => 'ℹ️ راهنما', 'callback_data' => 'help' ) );
         }
@@ -1645,6 +1986,96 @@ class AhangBan_Telegram {
 
     private static function handle_help( $chat, $user_id = 0 ) {
         self::send( $chat, self::help_text(), self::main_kb( AhangBan_Settings::is_admin( $user_id ) ) );
+    }
+
+    private static function handle_news( $chat ) {
+        $keyboard = array( 'inline_keyboard' => array(
+            array( array( 'text' => '📰 مشاهدهٔ اخبار آهنگ‌بان', 'url' => 'https://ahangban.ir/news/' ) ),
+            array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) ),
+        ) );
+        self::send( $chat, "📰 <b>اخبار آهنگ‌بان</b>\n\nبرای دیدن خبرهای منتشرشده، بخش رسمی اخبار سایت را باز کنید.", $keyboard );
+    }
+
+    private static function handle_biography_index( $chat ) {
+        $keyboard = array( 'inline_keyboard' => array(
+            array( array( 'text' => '📖 فهرست بیوگرافی هنرمندان', 'url' => 'https://ahangban.ir/biography/' ) ),
+            array( array( 'text' => '🔍 جست‌وجوی هنرمند', 'callback_data' => 'prompt:artist' ) ),
+            array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) ),
+        ) );
+        self::send(
+            $chat,
+            '📖 برای دیدن فهرست سایت یک هنرمند را انتخاب کنید، یا نام او را پس از /biography بنویسید تا بیوگرافی کامل ثبت‌شده در WordPress نمایش داده شود.',
+            $keyboard,
+            null
+        );
+    }
+
+    private static function handle_biography_search( $chat, $name ) {
+        $name = trim( (string) $name );
+        if ( ! self::is_valid_query( $name ) ) {
+            self::send( $chat, '⚠️ نام هنرمند باید بین ۲ تا ۱۰۰ نویسه باشد.', self::home_kb(), null );
+            return;
+        }
+        $per_page = min( 10, AhangBan_Settings::get_artists_per_page() );
+        $list = AhangBan_Search::get_artists( array( 'q' => $name, 'page' => 1, 'per_page' => $per_page, 'sort' => 'name' ) );
+        $results = is_array( $list ) ? ( $list['results'] ?? array() ) : array();
+        if ( is_wp_error( $list ) || empty( $results ) ) {
+            self::send( $chat, '😕 بیوگرافی این هنرمند پیدا نشد؛ نام را بررسی کنید یا فهرست سایت را ببینید.', array(
+                'inline_keyboard' => array(
+                    array( array( 'text' => '📖 فهرست بیوگرافی هنرمندان', 'url' => 'https://ahangban.ir/biography/' ) ),
+                    array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) ),
+                ),
+            ) );
+            return;
+        }
+        if ( 1 === (int) ( $list['total'] ?? count( $results ) ) ) {
+            $term_id = (int) ( $results[0]['term_id'] ?? 0 );
+            if ( $term_id > 0 ) { self::handle_artist_biography( $chat, $term_id ); return; }
+        }
+        $rows = array();
+        foreach ( array_slice( $results, 0, 10 ) as $artist ) {
+            $term_id = (int) ( $artist['term_id'] ?? 0 );
+            if ( $term_id <= 0 ) { continue; }
+            $artist_name = self::text_limit( $artist['name'] ?? 'هنرمند', 52 );
+            $rows[] = array( array( 'text' => '📖 ' . $artist_name, 'callback_data' => 'bio:' . $term_id ) );
+        }
+        $rows[] = array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) );
+        self::send( $chat, '📖 چند هنرمند پیدا شد؛ بیوگرافی موردنظر را انتخاب کنید:', array( 'inline_keyboard' => $rows ) );
+    }
+
+    private static function handle_artist_biography( $chat, $identifier, $return_page = 1, $return_sort = 'new' ) {
+        $term_id = (int) $identifier;
+        if ( $term_id <= 0 ) { self::send( $chat, '❌ شناسهٔ هنرمند نامعتبر است.', self::home_kb(), null ); return; }
+        $data = AhangBan_Search::get_artist_detail( $term_id, 1, 1, 'new' );
+        if ( is_wp_error( $data ) || ! is_array( $data ) || empty( $data['term'] ) ) {
+            self::send( $chat, '❌ بیوگرافی فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.', self::home_kb(), null );
+            return;
+        }
+        $term = $data['term'];
+        $name = self::esc( $term['name'] ?? 'هنرمند' );
+        $description = (string) ( $term['description'] ?? '' );
+        $description = preg_replace( '/<br\s*\/?\s*>/iu', "\n", $description );
+        $description = preg_replace( '/<\/p\s*>/iu', "\n\n", $description );
+        $description = wp_strip_all_tags( $description );
+        $description = html_entity_decode( $description, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        $description = preg_replace( '/[ \t]+\n/u', "\n", $description );
+        $description = preg_replace( '/\n{3,}/u', "\n\n", $description );
+        $description = trim( $description );
+        $text = '📖 <b>بیوگرافی ' . $name . '</b>';
+        if ( '' === $description ) {
+            $text .= "\n\nبرای این هنرمند بیوگرافی‌ای در سایت ثبت نشده است.";
+        } else {
+            $text .= "\n\n" . self::esc( self::text_limit( $description, 3400 ) );
+        }
+
+        $rows = array();
+        $link = esc_url( $term['link'] ?? '', array( 'https' ) );
+        if ( $link ) { $rows[] = array( array( 'text' => '📚 بیوگرافی و آثار در سایت', 'url' => $link ) ); }
+        $return_page = max( 1, min( 1000, (int) $return_page ) );
+        $return_sort = in_array( $return_sort, array( 'new', 'old' ), true ) ? $return_sort : 'new';
+        $rows[] = array( array( 'text' => '🎤 بازگشت به آثار هنرمند', 'callback_data' => 'artist:' . $term_id . ':' . $return_page . ':' . $return_sort ) );
+        $rows[] = array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) );
+        self::send( $chat, $text, array( 'inline_keyboard' => $rows ) );
     }
 
     private static function handle_ping( $chat ) {
@@ -1881,6 +2312,7 @@ class AhangBan_Telegram {
                 array( 'text' => '🕐 جدیدترین' . ( 'new' === $sort ? ' ✅' : '' ), 'callback_data' => 'artist:' . $term_id . ':1:new' ),
                 array( 'text' => '📅 قدیمی‌ترین' . ( 'old' === $sort ? ' ✅' : '' ), 'callback_data' => 'artist:' . $term_id . ':1:old' ),
             );
+            $rows[] = array( array( 'text' => '📖 بیوگرافی کامل', 'callback_data' => 'bio:' . $term_id . ':' . $page . ':' . $sort ) );
         }
         $navigation = array();
         if ( $page > 1 ) { $navigation[] = array( 'text' => '◀️ قبلی', 'callback_data' => 'artist:' . $term_id . ':' . ( $page - 1 ) . ':' . $sort ); }
@@ -1889,7 +2321,7 @@ class AhangBan_Telegram {
         if ( $navigation ) { $rows[] = $navigation; }
         if ( ! empty( $term['link'] ) ) {
             $link = esc_url( $term['link'], array( 'http', 'https' ) );
-            if ( $link ) { $rows[] = array( array( 'text' => '🔗 صفحه در سایت', 'url' => $link ) ); }
+            if ( $link ) { $rows[] = array( array( 'text' => '📚 بیوگرافی و آثار در سایت', 'url' => $link ) ); }
         }
         $rows[] = array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) );
         $keyboard = array( 'inline_keyboard' => $rows );
@@ -2525,6 +2957,14 @@ class AhangBan_Telegram {
                 self::handle_artists_list( $chat, 1, $letter );
                 return;
             }
+        }
+
+        if ( preg_match( '/^bio:([1-9][0-9]*)(?::([1-9][0-9]*):(new|old))?$/', $data, $match ) ) {
+            $return_page = isset( $match[2] ) ? max( 1, min( 1000, (int) $match[2] ) ) : 1;
+            $return_sort = isset( $match[3] ) ? $match[3] : 'new';
+            self::answer_cb( $callback_id );
+            self::handle_artist_biography( $chat, (int) $match[1], $return_page, $return_sort );
+            return;
         }
 
         if ( self::starts_with( $data, 'artist:' ) ) {

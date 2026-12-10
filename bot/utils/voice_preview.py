@@ -17,6 +17,31 @@ _ALLOWED_DURATIONS = {15, 30, 45, 60}
 _MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 
 
+def _ffmpeg_candidates() -> list[str]:
+    """Return system FFmpeg first, then the binary bundled by imageio-ffmpeg.
+
+    Python App builders generally install Python wheels without OS packages from the
+    repository Dockerfile. The bundled fallback therefore keeps OGG/Opus previews
+    available on PaaS runtimes that do not provide a system ``ffmpeg`` command.
+    """
+    candidates = []
+    system_ffmpeg = shutil.which("ffmpeg")
+    if system_ffmpeg:
+        candidates.append(system_ffmpeg)
+
+    try:
+        from imageio_ffmpeg import get_ffmpeg_exe
+
+        bundled_ffmpeg = get_ffmpeg_exe()
+    except (ImportError, OSError, RuntimeError) as exc:
+        log.debug("bundled FFmpeg is unavailable (%s)", type(exc).__name__)
+    else:
+        if bundled_ffmpeg and bundled_ffmpeg not in candidates:
+            candidates.append(bundled_ffmpeg)
+
+    return candidates
+
+
 def normalize_channel_target(value: object) -> str:
     """Accept only Telegram channel usernames or numeric supergroup/channel IDs."""
     target = str(value or "").strip()
@@ -115,6 +140,7 @@ async def send_python_voice_preview(
     sources: dict,
     duration: int,
     download_media: Callable[[str], Awaitable[tuple[str, str, str]]],
+    caption: str = "",
 ) -> dict:
     """Try conversion locally only after WordPress reports it could not queue a preview.
 
@@ -132,6 +158,8 @@ async def send_python_voice_preview(
         return {"status": "failed", "reason": "invalid_target_or_reply"}
     if duration not in _ALLOWED_DURATIONS:
         duration = 60
+    caption = caption.strip() if isinstance(caption, str) else ""
+    caption = caption[:900]
 
     candidates = []
     if isinstance(sources, dict):
@@ -142,8 +170,12 @@ async def send_python_voice_preview(
     if not candidates:
         return {"status": "unavailable", "reason": "no_audio_source"}
 
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg or not await _ffmpeg_supports_opus(ffmpeg):
+    ffmpeg = None
+    for candidate in _ffmpeg_candidates():
+        if await _ffmpeg_supports_opus(candidate):
+            ffmpeg = candidate
+            break
+    if not ffmpeg:
         return {"status": "unavailable", "reason": "ffmpeg_or_libopus_missing"}
 
     last_failure = "source_or_conversion_failed"
@@ -157,13 +189,16 @@ async def send_python_voice_preview(
                 last_failure = "conversion_failed"
                 continue
             try:
-                sent_message = await bot.send_voice(
-                    chat_id=target,
-                    voice=Path(output_path),
-                    filename="ahangban-preview.ogg",
-                    duration=duration,
-                    reply_to_message_id=reply_id,
-                )
+                send_kwargs = {
+                    "chat_id": target,
+                    "voice": Path(output_path),
+                    "filename": "ahangban-preview.ogg",
+                    "duration": duration,
+                    "reply_to_message_id": reply_id,
+                }
+                if caption:
+                    send_kwargs["caption"] = caption
+                sent_message = await bot.send_voice(**send_kwargs)
             except (BadRequest, Forbidden, InvalidToken) as exc:
                 log.warning("Telegram definitively rejected voice preview: %s", type(exc).__name__)
                 return {"status": "failed", "reason": type(exc).__name__}

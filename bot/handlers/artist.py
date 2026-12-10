@@ -4,11 +4,14 @@ import logging
 import math
 import uuid
 
+import httpx
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
+from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from ..api_client import APIError, api
+from ..config import BIOGRAPHY_PAGE_URL
 from ..db import (
     count_artist_followers,
     increment_stat,
@@ -17,7 +20,7 @@ from ..db import (
     remove_artist_follow,
     toggle_artist_follow,
 )
-from ..utils.formatters import artist_caption, song_list_item
+from ..utils.formatters import artist_biography_text, artist_caption, song_list_item
 from ..utils.keyboards import artist_card, artists_list_pagination
 from .song import _send_card_photo
 
@@ -57,12 +60,26 @@ async def artists_list_handler(update: Update, context: ContextTypes.DEFAULT_TYP
             await update.callback_query.answer("جست‌وجو منقضی شده است.", show_alert=True)
             await update.callback_query.edit_message_text("جست‌وجوی خواننده منقضی شده؛ دوباره نام را بنویسید.")
             return
-        await update.callback_query.answer()
-        await update.callback_query.edit_message_text("⏳ در حال بارگذاری خوانندگان…")
-        chat = update.callback_query.message.chat
+        query = update.callback_query
+        await query.answer()
+        callback_message = query.message
+        has_media = bool(
+            callback_message
+            and any(getattr(callback_message, kind, None) for kind in ("photo", "video", "audio", "document"))
+        )
+        if has_media:
+            # Telegram cannot edit a media message's text. Keep the menu/card intact and
+            # render the list in a new text reply instead of bubbling BadRequest globally.
+            loading_message = await callback_message.reply_text("⏳ در حال بارگذاری خوانندگان…")
 
-        async def send_fn(text, **kwargs):
-            return await update.callback_query.edit_message_text(text, **kwargs)
+            async def send_fn(text, **kwargs):
+                return await loading_message.edit_text(text, **kwargs)
+        else:
+            await query.edit_message_text("⏳ در حال بارگذاری خوانندگان…")
+
+            async def send_fn(text, **kwargs):
+                return await query.edit_message_text(text, **kwargs)
+        chat = callback_message.chat if callback_message else update.effective_chat
     else:
         chat = update.effective_chat
 
@@ -127,7 +144,7 @@ async def artists_list_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         pagination_rows = [nav, [InlineKeyboardButton("🏠 خانه", callback_data="home")]]
     else:
         pagination_kb = artists_list_pagination(page, total_pages, letter=letter)
-        pagination_rows = pagination_kb.inline_keyboard
+        pagination_rows = list(pagination_kb.inline_keyboard)
     all_buttons = keyboard + pagination_rows
 
     await send_fn(text, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(all_buttons))
@@ -142,6 +159,121 @@ async def artist_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     identifier = " ".join(context.args).strip()
     await show_artist(update, context, identifier, page=1, sort="new")
+
+
+async def artist_biography_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open the biography index, or fetch one artist's full WordPress biography."""
+    if not context.args:
+        markup = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("📖 فهرست بیوگرافی هنرمندان", url=BIOGRAPHY_PAGE_URL)],
+                [InlineKeyboardButton("🔍 جست‌وجوی هنرمند", callback_data="prompt:artist")],
+            ]
+        )
+        await update.effective_message.reply_text(
+            "📖 برای مرور بیوگرافی‌ها یک هنرمند را در فهرست سایت انتخاب کنید، "
+            "یا نام او را بعد از /biography بنویسید تا متن کامل ثبت‌شده در سایت نمایش داده شود.",
+            reply_markup=markup,
+        )
+        return
+    identifier = " ".join(context.args).strip()
+    await _display_artist_biography(update, identifier)
+
+
+async def artist_biography_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    if len(parts) != 4 or not parts[1].isdigit() or not parts[2].isdigit():
+        await query.answer("درخواست بیوگرافی نامعتبر است.", show_alert=True)
+        return
+    term_id = int(parts[1])
+    page = max(1, int(parts[2]))
+    sort = parts[3] if parts[3] in ("new", "old", "title") else "new"
+    await query.answer()
+    await _display_artist_biography(
+        update,
+        str(term_id),
+        query=query,
+        return_page=page,
+        return_sort=sort,
+    )
+
+
+async def _display_artist_biography(
+    update: Update,
+    identifier: str,
+    *,
+    query=None,
+    return_page: int = 1,
+    return_sort: str = "new",
+):
+    message = query.message if query else update.effective_message
+    try:
+        response = await api.artist(identifier, page=1, per_page=1, sort="new")
+    except APIError:
+        log.warning("WordPress artist biography request failed")
+        response = None
+    except (httpx.HTTPError, ValueError):
+        log.warning("WordPress artist biography transport/response error")
+        response = None
+
+    term = (response or {}).get("term") or {}
+    if not term:
+        await message.reply_text(
+            "❌ بیوگرافی دریافت نشد؛ نام هنرمند را بررسی کنید و دوباره تلاش کنید."
+        )
+        return
+
+    text = artist_biography_text(term)
+    rows = []
+    if term.get("link"):
+        rows.append([InlineKeyboardButton("📚 بیوگرافی و آثار در سایت", url=term["link"])])
+    else:
+        rows.append([InlineKeyboardButton("📖 فهرست بیوگرافی هنرمندان", url=BIOGRAPHY_PAGE_URL)])
+    raw_term_id = term.get("term_id")
+    if str(raw_term_id or "").isdigit() and int(raw_term_id) > 0:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    "🎤 بازگشت به آثار هنرمند",
+                    callback_data=f"artist:{int(raw_term_id)}:{max(1, return_page)}:{return_sort}",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🏠 خانه", callback_data="home")])
+    markup = InlineKeyboardMarkup(rows)
+
+    if not query:
+        await message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup, disable_web_page_preview=True)
+        return
+
+    if getattr(message, "photo", None):
+        if len(text) <= 1000:
+            try:
+                await query.edit_message_caption(caption=text, parse_mode=ParseMode.HTML, reply_markup=markup)
+                return
+            except TelegramError as exc:
+                if "message is not modified" in str(exc).lower():
+                    return
+                log.warning("could not replace artist caption with biography: %s", type(exc).__name__)
+        try:
+            await message.delete()
+        except TelegramError as exc:
+            log.debug("could not remove old artist photo before sending biography (%s)", type(exc).__name__)
+        await message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup, disable_web_page_preview=True)
+        return
+
+    try:
+        await query.edit_message_text(
+            text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+    except TelegramError as exc:
+        if "message is not modified" not in str(exc).lower():
+            log.warning("could not edit artist card to show biography: %s", type(exc).__name__)
+            await message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup, disable_web_page_preview=True)
 
 # ---- Artist detail ----
 async def artist_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -245,8 +377,8 @@ async def show_artist(update_or_query, context, identifier: str, page: int = 1, 
 
     # Artist pagination, sort, and follow state.
     term_kb = artist_card(term, page, total_pages, sort, is_followed=followed, follower_count=follower_count)
-    # Merge
-    all_buttons = keyboard + term_kb.inline_keyboard
+    # python-telegram-bot exposes inline_keyboard as a tuple; normalize before merging lists.
+    all_buttons = keyboard + list(term_kb.inline_keyboard)
 
     markup = InlineKeyboardMarkup(all_buttons)
 
