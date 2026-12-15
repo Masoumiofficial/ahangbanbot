@@ -1,5 +1,9 @@
 python-telegram-bot[all]==21.4
 httpx==0.27.2
+httpcore==1.0.9
 aiosqlite==0.20.0
 python-dotenv==1.0.1
 apscheduler==3.10.4
+imageio-ffmpeg==0.8.2
+jdatetime==6.1.1
+jalali-core==1.0.1

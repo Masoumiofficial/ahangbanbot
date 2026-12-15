@@ -1,5 +1,7 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
 
+from ..config import BIOGRAPHY_PAGE_URL, NEWS_PAGE_URL, RADIO_PAGE_URL
+
 
 # ---------- Main menu (ReplyKeyboard for easy access) ----------
 def main_reply_keyboard(is_admin: bool = False) -> ReplyKeyboardMarkup:
@@ -26,6 +28,14 @@ def main_inline(is_admin: bool = False) -> InlineKeyboardMarkup:
             InlineKeyboardButton("🔥 محبوب‌ترین‌ها", callback_data="browse:popular:1"),
         ],
         [
+            InlineKeyboardButton("🕰 قدیم به جدید", callback_data="browse:oldest:1"),
+            InlineKeyboardButton("🗂 دسته‌بندی آثار", callback_data="categories:page:1"),
+        ],
+        [
+            InlineKeyboardButton("🎼 ژانرها", callback_data="genres:page:1"),
+            InlineKeyboardButton("🎭 حال‌وهواها", callback_data="moods:page:1"),
+        ],
+        [
             InlineKeyboardButton("👤 جست‌وجوی خواننده", callback_data="prompt:artist"),
             InlineKeyboardButton("🎤 همهٔ خوانندگان", callback_data="artists:page:1"),
         ],
@@ -33,6 +43,11 @@ def main_inline(is_admin: bool = False) -> InlineKeyboardMarkup:
             InlineKeyboardButton("❤️ پسندیده‌ها", callback_data="favorites:page:1"),
             InlineKeyboardButton("🔔 هنرمندان دنبال‌شده", callback_data="artist_follows:page:1"),
         ],
+        [
+            InlineKeyboardButton("📰 اخبار", url=NEWS_PAGE_URL),
+            InlineKeyboardButton("📖 بیوگرافی هنرمندان", url=BIOGRAPHY_PAGE_URL),
+        ],
+        [InlineKeyboardButton("📻 رادیوی آنلاین", url=RADIO_PAGE_URL)],
         [InlineKeyboardButton("ℹ️ راهنما", callback_data="help")],
     ]
     if is_admin:
@@ -149,10 +164,12 @@ def artist_card(
     ])
     term_id = term.get("term_id")
     if str(term_id or "").isdigit() and int(term_id) > 0:
+        numeric_term_id = int(term_id)
         follow_label = "✅ دنبال‌شده" if is_followed else "➕ دنبال‌کردن"
         if int(follower_count) > 0:
             follow_label += f" · {int(follower_count)}"
-        rows.append([InlineKeyboardButton(follow_label, callback_data=f"artist_follow:{int(term_id)}:{int(page)}:{sort}")])
+        rows.append([InlineKeyboardButton(follow_label, callback_data=f"artist_follow:{numeric_term_id}:{int(page)}:{sort}")])
+        rows.append([InlineKeyboardButton("📖 بیوگرافی کامل", callback_data=f"bio:{numeric_term_id}:{int(page)}:{sort}")])
     # Pagination
     if total_pages > 1:
         nav = []
@@ -163,7 +180,7 @@ def artist_card(
             nav.append(InlineKeyboardButton("بعدی ▶️", callback_data=f"artist:{slug}:{page+1}:{sort}"))
         rows.append(nav)
     if term.get("link"):
-        rows.append([InlineKeyboardButton("🔗 صفحه در سایت", url=term["link"])])
+        rows.append([InlineKeyboardButton("📚 بیوگرافی و آثار در سایت", url=term["link"])])
     rows.append([InlineKeyboardButton("🏠 خانه", callback_data="home")])
     return InlineKeyboardMarkup(rows)
 

@@ -1,18 +1,18 @@
-import asyncio
 import html
 import logging
 import re
+import secrets
 import time
 import unicodedata
+from urllib.parse import urlsplit
 
-import aiosqlite
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from ..api_client import APIError, api
 from ..config import is_admin
-from ..db import DB_PATH, count_users, get_stats, list_users_page, set_blocked
+from ..db import count_users, create_broadcast_job, get_stats, list_users_page, set_blocked
 from ..utils.voice_preview import send_python_voice_preview
 from .song import _download_public_media
 
@@ -108,6 +108,56 @@ def _channel_artist_hashtags(song: dict) -> str:
     return " ".join(dict.fromkeys(tags))
 
 
+def _channel_term_lines(song: dict) -> list[str]:
+    definitions = (
+        ("categories", "category", "🗂 دسته"),
+        ("genres", "genre", "🎼 ژانر"),
+        ("moods", "mood", "🎭 حال‌وهوا"),
+    )
+    lines = []
+    for key, payload_kind, label in definitions:
+        terms = song.get(key)
+        if not isinstance(terms, list):
+            continue
+        entries = []
+        seen = set()
+        for term in terms:
+            if not isinstance(term, dict):
+                continue
+            try:
+                term_id = int(term.get("id") or term.get("term_id") or 0)
+            except (TypeError, ValueError):
+                continue
+            name = str(term.get("name") or "").strip()
+            if term_id <= 0 or not name or term_id in seen:
+                continue
+            seen.add(term_id)
+            safe_name = html.escape(name[:80], quote=False)
+            bot_url = str(term.get("bot_url") or "").strip()
+            try:
+                parsed = urlsplit(bot_url)
+                username = parsed.path.lstrip("/")
+                valid_link = (
+                    parsed.scheme == "https"
+                    and parsed.netloc == "t.me"
+                    and re.fullmatch(r"[A-Za-z0-9_]{5,32}", username)
+                    and parsed.query == f"start={payload_kind}_{term_id}"
+                    and not parsed.fragment
+                )
+            except ValueError:
+                valid_link = False
+            if valid_link:
+                safe_url = html.escape(bot_url, quote=True)
+                entries.append(f'<a href="{safe_url}">{safe_name}</a>')
+            else:
+                entries.append(safe_name)
+            if len(entries) >= 5:
+                break
+        if entries:
+            lines.append(f"{label}: {', '.join(entries)}")
+    return lines
+
+
 def _channel_publish_preview(song: dict) -> str:
     post_id = int(song.get("id") or 0)
     title = html.escape(str(song.get("song") or song.get("title") or f"اثر #{post_id}")[:180])
@@ -119,6 +169,8 @@ def _channel_publish_preview(song: dict) -> str:
     if artist:
         lines.extend([f"🗣 {artist}", ""])
     lines.append(f"🎵 {title}")
+    for term_line in _channel_term_lines(song):
+        lines.extend(["", term_line])
     if hashtags:
         lines.extend(["", f"🎤 {hashtags}"])
     if permalink.startswith(("https://", "http://")):
@@ -294,6 +346,7 @@ async def admin_channel_publish_confirm_callback(update: Update, context: Contex
                 sources=current_sources,
                 duration=int(result.get("preview_duration") or 60),
                 download_media=_download_public_media,
+                caption=result.get("preview_caption") or "",
             )
             fallback_status = fallback.get("status")
             if fallback_status == "sent":
@@ -562,6 +615,8 @@ async def broadcast_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     text = text[:3200]
     context.user_data["broadcast_text"] = text
+    context.user_data["broadcast_confirmation_token"] = secrets.token_urlsafe(24)
+    context.user_data["broadcast_created_at"] = time.time()
     markup = InlineKeyboardMarkup([[
         InlineKeyboardButton("📢 تأیید ارسال", callback_data="admin:broadcast_confirm"),
         InlineKeyboardButton("لغو", callback_data="admin:broadcast_cancel"),
@@ -572,32 +627,45 @@ async def broadcast_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def _send_broadcast(context: ContextTypes.DEFAULT_TYPE, admin_chat_id: int, text: str):
-    sent = 0
-    failed = 0
-    await context.bot.send_message(chat_id=admin_chat_id, text="⏳ ارسال همگانی شروع شد…")
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute("SELECT user_id FROM users WHERE blocked=0 ORDER BY user_id") as cursor:
-            async for row in cursor:
-                try:
-                    await context.bot.send_message(chat_id=row["user_id"], text=text, disable_web_page_preview=True)
-                    sent += 1
-                    await asyncio.sleep(0.05)
-                except Exception as exc:
-                    log.warning("broadcast to %s failed: %s", row["user_id"], exc)
-                    failed += 1
-    await context.bot.send_message(chat_id=admin_chat_id, text=f"✅ ارسال پایان یافت — موفق: {sent} | ناموفق: {failed}")
+async def _queue_broadcast_confirmation(context: ContextTypes.DEFAULT_TYPE, admin_chat_id: int) -> dict | None:
+    text = context.user_data.get("broadcast_text")
+    token = str(context.user_data.get("broadcast_confirmation_token") or "")
+    created_at = float(context.user_data.get("broadcast_created_at") or 0)
+    if not text or not token or created_at <= 0 or time.time() - created_at > 600:
+        return None
+    try:
+        return await create_broadcast_job(
+            admin_chat_id,
+            text,
+            confirmation_token=token,
+        )
+    except Exception:
+        log.exception("could not persist an administrator-confirmed broadcast")
+        return None
+
+
+def _broadcast_queued_text(job: dict) -> str:
+    verb = "قبلاً در صف بود" if job.get("duplicate") else "در صف پایدار قرار گرفت"
+    return (
+        f"✅ ارسال {verb}.\n"
+        f"شناسه: <code>{int(job['id'])}</code>\n"
+        f"گیرندگان ثبت‌شده هنگام تأیید: <b>{int(job['total'])}</b>\n"
+        "ارسال در worker پس‌زمینه انجام می‌شود؛ نتیجه پس از پایان جداگانه گزارش خواهد شد."
+    )
 
 
 @_admin_only
 async def broadcast_confirm_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = context.user_data.get("broadcast_text")
-    if not text:
-        await update.effective_message.reply_text("پیش‌نمایش منقضی شده — ابتدا /broadcast را بزنید.")
+    job = await _queue_broadcast_confirmation(context, update.effective_chat.id)
+    if not job:
+        await update.effective_message.reply_text(
+            "❌ صف پیام همگانی ذخیره نشد یا پیش‌نمایش منقضی شده است؛ وضعیت را بررسی و دوباره /broadcast را بزنید."
+        )
         return
     context.user_data.pop("broadcast_text", None)
-    await _send_broadcast(context, update.effective_chat.id, text)
+    context.user_data.pop("broadcast_confirmation_token", None)
+    context.user_data.pop("broadcast_created_at", None)
+    await update.effective_message.reply_text(_broadcast_queued_text(job), parse_mode=ParseMode.HTML)
 
 
 async def admin_broadcast_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -606,13 +674,15 @@ async def admin_broadcast_confirm_callback(update: Update, context: ContextTypes
     if not user or not is_admin(user.id):
         await query.answer("⛔ دسترسی ادمین لازم است.", show_alert=True)
         return
-    text = context.user_data.pop("broadcast_text", None)
-    if not text:
-        await query.answer("پیش‌نمایش منقضی شده است.", show_alert=True)
+    job = await _queue_broadcast_confirmation(context, update.effective_chat.id)
+    if not job:
+        await query.answer("صف ذخیره نشد یا پیش‌نمایش منقضی شده است؛ دوباره /broadcast را بسازید.", show_alert=True)
         return
-    await query.answer("ارسال تأیید شد.")
-    await query.edit_message_text("📢 ارسال تأیید شد؛ پیام به کاربران ثبت‌شده فرستاده می‌شود.")
-    await _send_broadcast(context, update.effective_chat.id, text)
+    context.user_data.pop("broadcast_text", None)
+    context.user_data.pop("broadcast_confirmation_token", None)
+    context.user_data.pop("broadcast_created_at", None)
+    await query.answer("ارسال با موفقیت در صف پایدار ثبت شد.")
+    await query.edit_message_text(_broadcast_queued_text(job), parse_mode=ParseMode.HTML, reply_markup=_admin_markup())
 
 
 async def admin_broadcast_cancel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -621,5 +691,7 @@ async def admin_broadcast_cancel_callback(update: Update, context: ContextTypes.
         await query.answer("⛔ دسترسی ادمین لازم است.", show_alert=True)
         return
     context.user_data.pop("broadcast_text", None)
+    context.user_data.pop("broadcast_confirmation_token", None)
+    context.user_data.pop("broadcast_created_at", None)
     await query.answer("ارسال لغو شد.")
     await query.edit_message_text("✅ پیام همگانی لغو شد.", reply_markup=_admin_markup())

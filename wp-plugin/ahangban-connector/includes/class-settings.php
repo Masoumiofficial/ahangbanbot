@@ -27,6 +27,8 @@ class AhangBan_Settings {
     const OPTION_CHANNEL_PREVIEW_ENABLED = 'ahangban_channel_preview_enabled';
     const OPTION_CHANNEL_PREVIEW_SECONDS = 'ahangban_channel_preview_seconds';
     const OPTION_CHANNEL_CAPTION_FOOTER = 'ahangban_channel_caption_footer';
+    const OPTION_CHANNEL_VOICE_CAPTION = 'ahangban_channel_voice_caption';
+    const DEFAULT_CHANNEL_VOICE_CAPTION = "🩵 @AhangBan_ir 🩵\n\n🎧 آهنگ بان | موسیقی همیشه همراهته 🎵";
     const OPTION_SECRET_MIGRATION = 'ahangban_env_secrets_migrated';
 
     public static function init() {
@@ -139,6 +141,10 @@ class AhangBan_Settings {
         return trim( (string) get_option( self::OPTION_CHANNEL_CAPTION_FOOTER, '' ) );
     }
 
+    public static function get_channel_voice_caption() {
+        return trim( (string) get_option( self::OPTION_CHANNEL_VOICE_CAPTION, self::DEFAULT_CHANNEL_VOICE_CAPTION ) );
+    }
+
     public static function normalize_channel_target( $target ) {
         $target = trim( (string) $target );
         if ( '' === $target ) { return ''; }
@@ -155,7 +161,7 @@ class AhangBan_Settings {
 
     public static function get_mode() {
         $value = get_option( self::OPTION_MODE, 'webhook' );
-        return in_array( $value, array( 'webhook', 'polling' ), true ) ? $value : 'webhook';
+        return in_array( $value, array( 'webhook', 'polling', 'wordpress_polling' ), true ) ? $value : 'webhook';
     }
 
     public static function get_webhook_url() {
@@ -258,7 +264,7 @@ class AhangBan_Settings {
 
         if ( isset( $data['mode'] ) ) {
             $mode = sanitize_key( $data['mode'] );
-            if ( ! in_array( $mode, array( 'webhook', 'polling' ), true ) ) {
+            if ( ! in_array( $mode, array( 'webhook', 'polling', 'wordpress_polling' ), true ) ) {
                 $errors[] = 'حالت اجرا نامعتبر است.';
             } else {
                 $values[ self::OPTION_MODE ] = $mode;
@@ -357,6 +363,15 @@ class AhangBan_Settings {
                 $errors[] = 'متن پایانی کپشن کانال حداکثر می‌تواند ۱۸۰ نویسه باشد.';
             } else {
                 $values[ self::OPTION_CHANNEL_CAPTION_FOOTER ] = $footer;
+            }
+        }
+
+        if ( array_key_exists( 'channel_voice_caption', $data ) ) {
+            $caption = sanitize_textarea_field( (string) $data['channel_voice_caption'] );
+            if ( self::text_length( $caption ) > 900 ) {
+                $errors[] = 'کپشن ویس حداکثر می‌تواند ۹۰۰ نویسه باشد.';
+            } else {
+                $values[ self::OPTION_CHANNEL_VOICE_CAPTION ] = $caption;
             }
         }
 
