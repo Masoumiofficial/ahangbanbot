@@ -1,6 +1,8 @@
 import html
 import re
 
+from .dates import format_jalali_date
+
 
 def esc(text: str) -> str:
     return html.escape(text or "")
@@ -13,7 +15,7 @@ def song_caption(song: dict) -> str:
     song_name = esc(song.get("song") or "")
     artist = esc(song.get("artist") or "")
     type_label = esc(song.get("type") or "")
-    date = song.get("date_jalali") or ""
+    date = format_jalali_date(song.get("date_jalali")) or format_jalali_date(song.get("date"))
     views = song.get("views")
     permalink = song.get("permalink") or ""
 

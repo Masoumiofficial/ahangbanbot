@@ -1,0 +1,20 @@
+# Never send private runtime configuration or local databases into a Docker build context.
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+
+# Local tooling, source history, generated packages, caches, and logs are not image inputs.
+.git
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+releases
+*.log
+logs

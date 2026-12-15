@@ -8,8 +8,26 @@ import os
 log = logging.getLogger("ahangban.health")
 
 _HEALTH_BODY = b'{"status":"ok"}'
+_UNAVAILABLE_BODY = b'{"status":"unavailable"}'
 _NOT_FOUND_BODY = b'{"status":"not_found"}'
 _BAD_REQUEST_BODY = b'{"status":"bad_request"}'
+_RUNTIME_READY = False
+
+
+def set_runtime_ready(ready: bool) -> None:
+    """Set polling readiness without exposing internal state through HTTP."""
+    global _RUNTIME_READY
+    _RUNTIME_READY = bool(ready)
+
+
+async def _database_is_ready() -> bool:
+    try:
+        from .db import check_database
+
+        return bool(await asyncio.wait_for(check_database(), timeout=2.0))
+    except Exception as exc:
+        log.warning("Health database check failed (%s).", type(exc).__name__)
+        return False
 
 
 def application_port(raw_port: str | None = None) -> int:
@@ -53,7 +71,10 @@ async def handle_health_request(reader: asyncio.StreamReader, writer: asyncio.St
                 raise ValueError("too many HTTP headers")
 
             if method in ("GET", "HEAD") and target in ("/", "/health"):
-                status, response_body = "200 OK", _HEALTH_BODY
+                if _RUNTIME_READY and await _database_is_ready():
+                    status, response_body = "200 OK", _HEALTH_BODY
+                else:
+                    status, response_body = "503 Service Unavailable", _UNAVAILABLE_BODY
             else:
                 status, response_body = "404 Not Found", _NOT_FOUND_BODY
     except (asyncio.TimeoutError, ValueError):

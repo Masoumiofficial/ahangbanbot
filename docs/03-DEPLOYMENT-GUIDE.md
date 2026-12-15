@@ -36,7 +36,7 @@ python3 -m venv venv
 . venv/bin/activate
 pip install -r bot/requirements.txt
 cp .env.example .env
-nano .env   # BOT_TOKEN و AHANGBAN_API_TOKEN را محرمانه تنظیم کنید
+nano .env   # TELEGRAM_BOT_TOKEN (یا BOT_TOKEN قدیمی) و AHANGBAN_API_TOKEN را محرمانه تنظیم کنید
 python -m bot.main
 ```
 

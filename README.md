@@ -1,13 +1,15 @@
-# 🎶 ربات تلگرام آهنگ‌بان — نسخهٔ 1.6.5
+# 🎶 ربات تلگرام آهنگ‌بان — نسخهٔ 1.6.14
 
-> **برند:** آهنگ‌بان (AhangBan) — https://ahangban.ir  
+> **برند:** آهنگ‌بان (AhangBan) — https://ahangban.ir
 > **زبان:** فارسی · **جهت:** RTL · **منبع حقیقت آثار/هنرمندان:** دیتابیس وردپرس آهنگ‌بان
 > **ترجیحات پسند و دنبال‌کردن:** SQLite محلی ربات (بدون کپی دیتابیس وردپرس)
 > **قالب معرفی‌شده:** `javan-seda v4.1.3` (تگ اعلام‌شدهٔ کاربر؛ نسخهٔ نصب‌شده روی سایت مستقل از schema زنده تأیید نشده) · **taxonomyهای زنده:** `tara_genre` و `tara_mood` روی WordPress `ahangban.ir` تأیید شدند · **برند کیت:** `Masoumiofficial/ahangban` (#185ADB)
 > **گزارش اتصال حساب Taranehyar v3.11.0:** [`docs/BOT-SETUP-RESULT.md`](docs/BOT-SETUP-RESULT.md) · تست زنده در دسترس این محیط نبوده است.
 
-> ### 📥 دانلود نسخهٔ فعلی — افزونه v1.6.13
-> - **[دانلود ZIP افزونه v1.6.13](releases/ahangban-connector-1.6.13.zip)**
+> ### 📦 نسخهٔ شاخه — افزونه v1.6.14
+> - **[بستهٔ افزونه v1.6.14](releases/ahangban-connector-1.6.14.zip)**؛ انتشار/دانلود از GitHub و نصب روی WordPress زنده دو مرحلهٔ جدا هستند.
+> - Python v1.6.14 صف Broadcast پایدار SQLite، readiness واقعی polling/DB و دانلود رسانه با IP pinning را تقویت می‌کند؛ محدودیت‌های باقیمانده و checklist staging در [`docs/20-SECURITY-AUDIT-v1.6.14.md`](docs/20-SECURITY-AUDIT-v1.6.14.md)، [`docs/21-BROADCAST-RELIABILITY-v1.6.14.md`](docs/21-BROADCAST-RELIABILITY-v1.6.14.md)، [`docs/22-SSRF-FFMPEG-HARDENING-v1.6.14.md`](docs/22-SSRF-FFMPEG-HARDENING-v1.6.14.md)، [`docs/23-TELEGRAM-MODE-AND-CRON-v1.6.14.md`](docs/23-TELEGRAM-MODE-AND-CRON-v1.6.14.md) و [`docs/24-DEPLOYMENT-AND-OPERATIONS-v1.6.14.md`](docs/24-DEPLOYMENT-AND-OPERATIONS-v1.6.14.md) آمده است.
+> - تاریخ کارت آهنگ در هر دو مسیر Python و PHP به شمسی/رقم فارسی تبدیل می‌شود؛ فهرست فایل‌های لازم و راهنمای staging در [`docs/26-JALALI-DATE-DISPLAY-ROLLOUT.md`](docs/26-JALALI-DATE-DISPLAY-ROLLOUT.md) است.
 > - دکمه‌های «📰 اخبار» و «📖 بیوگرافی هنرمندان» در منو به صفحه‌های رسمی سایت می‌روند؛ `/news` و `/biography` نیز در دسترس‌اند. از کارت هر هنرمند می‌توان بیوگرافی کامل `term.description` را داخل تلگرام خواند. خبرها فعلاً به صفحهٔ سایت پیوند دارند و از WordPress داخل تلگرام کپی/استخراج نمی‌شوند.
 > - افزونهٔ v1.6.10 کپشن را با بخش «🔖 شناسه اثر» و هشتگ قابل‌جست‌وجوی ID واقعی WordPress، مانند `#AhangBan_15787`، بین هشتگ هنرمند و لینک صفحهٔ رسمی می‌سازد.
 > - افزونهٔ v1.6.13 نام دسته، ژانر و حال‌وهوای واقعی هر اثر را به‌صورت لینک مستقیم به همان فهرست در ربات به کپشن پست کانال می‌افزاید؛ لینک‌ها با `/start category_<id>`, `/start genre_<id>` و `/start mood_<id>` کار می‌کنند و برای فعال‌شدن به یوزرنیم ربات در تنظیمات WordPress نیاز دارند.
@@ -60,7 +62,7 @@
 
 - `/start` با خوش‌آمد فارسی و یک منوی Inline یک‌مرحله‌ای و تمیز؛ جست‌وجوی آهنگ/خواننده، جدیدترین‌ها و فهرست هنرمندان
 - جست‌وجوی آهنگ/خواننده با نرمال‌سازی فارسی (ی/ي، ک/ك، نیم‌فاصله، تشدید) + رتبه‌بندی مرتبط‌ترین نتیجه
-- کارت اختصاصی هر اثر: عنوان، خواننده(ها)، نوع، کاور با اندازهٔ نمایش بزرگ وردپرس (به‌جای thumbnail کوچک ۱۹۰×۱۹۰)، کیفیت‌های موجود، لینک صفحهٔ رسمی، متن ترانه و آثار مرتبط
+- کارت اختصاصی هر اثر: عنوان، خواننده(ها)، نوع، تاریخ انتشار واقعیِ شمسی با رقم‌های فارسی، کاور با اندازهٔ نمایش بزرگ وردپرس (به‌جای thumbnail کوچک ۱۹۰×۱۹۰)، کیفیت‌های موجود، لینک صفحهٔ رسمی، متن ترانه و آثار مرتبط
 - صفحهٔ خواننده: تصویر، پیش‌نمایش بیوگرافی، شمار آثار به تفکیک نوع، لینک شبکه‌های اجتماعی، آثار صفحه‌بندی‌شده با مرتب‌سازی (جدید/قدیم/الفبایی)؛ دکمهٔ «بیوگرافی کامل» متن واقعی `term.description` وردپرس را می‌خواند
 - دکمهٔ «اخبار» و دستور `/news` در هر دو حالت Python polling و webhook PHP برای بازکردن بخش رسمی اخبار؛ دکمهٔ «بیوگرافی هنرمندان» و `/biography` برای فهرست سایت، به‌علاوهٔ `/biography <نام>` برای نمایش بیوگرافی کامل
 - فهرست الفبایی همهٔ خوانندگان (مانند `/artists/` در سایت) + فیلتر حرف + جست‌وجوی زنده
@@ -68,7 +70,7 @@
 - دنبال‌کردن/لغو دنبال‌کردن هنرمند بر اساس `term_id` واقعی WordPress و فهرست شخصی (MVP بدون اعلان انتشار)
 - اتصال اختیاری حساب کاربری قالب Taranehyar با کد یک‌بارمصرفِ ۸کاراکتریِ ارسال‌شده به‌شکل پیام متنی؛ `/me`، `/saved` (فقط شمارندهٔ لایک موجود در API قالب)، `/follows` و `/latest` (فید دنبال‌شده‌ها) از API اختصاصی سایت استفاده می‌کنند.
 - آثار از قدیمی به جدید یا جدید به قدیم بر اساس تاریخ انتشار خود پست WordPress (نه تاریخ انتشار آهنگ)، مرور دسته‌های واقعی WordPress، و محبوب‌ترین‌های ماه (بر اساس `meta_key=views`)
-- ارسال فایل واقعی در تلگرام: دریافت مستقیم توسط تلگرام، سپس fallback امنِ دانلود/آپلود تا ۴۹ MiB؛ کش `file_id` صوت و پیوند معتبر در صورت شکست
+- ارسال فایل واقعی در تلگرام: دریافت HTTPS با اعتبارسنجی DNS و IP pinning، سپس upload محلیِ محدود تا ۴۹ MiB؛ کش `file_id` صوت و پیوند معتبر در صورت شکست
 - پنل ادمین داخل ربات: `/admin`، آمار، سلامت، پاک‌سازی کش، فهرست کاربران با ID عددی و وضعیت مسدودی، دستورات block/unblock، پیام همگانی و انتشار دستی پست با پیش‌نمایش/تأیید
 - اتصال اختیاری کانال: کپشن ثابت آهنگ‌بان، دو دکمهٔ شیشه‌ای روی پست و ویس، و Voice Note قابل‌تنظیم ۱۵ تا ۶۰ ثانیه‌ای به‌صورت reply؛ در انتشار دستی Python polling فقط پس از `unavailable`/`failed` از WordPress، fallback محلی یک‌باره اجرا می‌شود
 - حالت webhook داخلی PHP برای هاست اشتراکی؛ Python polling گزینهٔ VPS/Docker
@@ -324,7 +326,7 @@ pip install -r bot/requirements-dev.txt
 pytest bot/tests/ -v
 ```
 
-تست‌ها شامل قرارداد API، نرمال‌سازی فارسی، امنیت URL و SSRF، middleware مسدودسازی/rate limit اتمیک، ارسال تصویر با fallback، deep-link، پسند/دنبال‌کردن، فهرست کاربران ادمین، تبدیل/ارسال Voice Note mock و انتقال کپشن به fallback هستند. قابلیت رادیو نیز برای فرمان، دکمهٔ منو، انتشار امن لینک کانال و ساخت فرمان FFmpeg با mock آزموده شده است؛ پخش RTMP زنده تست نشده است. نتایج polling سریع‌تر نسخهٔ 1.6.5، تنظیم Cron زیر یک دقیقه و محدودیت تست زنده در [`docs/12-WORDPRESS-CRON-POLLING-v1.6.5.md`](docs/12-WORDPRESS-CRON-POLLING-v1.6.5.md) آمده است.
+مجموعهٔ `bot/tests` شامل قرارداد API، SSRF/DNS pinning، صف Broadcast و migration قدیمی SQLite، readiness/polling، middleware، رسانهٔ محلی، deep-link، Voice Note، رادیو و تبدیل تاریخ انتشار به تقویم شمسی با رقم‌های فارسی در مسیرهای Python و PHP است: **169 تست موفق**. FFmpeg `0.8.2` نیز با HTTPS HLS ساختگی، TLS verification و CONNECT proxy روی loopback آزمایش شد؛ اما هیچ پیام واقعی Telegram، WordPress، Docker image یا RTMP/Production زنده آزموده نشده است. جزئیات در [`docs/25-CHANGELOG-v1.6.14.md`](docs/25-CHANGELOG-v1.6.14.md) و راهنمای Cron در [`docs/12-WORDPRESS-CRON-POLLING-v1.6.5.md`](docs/12-WORDPRESS-CRON-POLLING-v1.6.5.md) آمده است.
 
 > FFmpeg/libopus به Docker image Python افزوده شده، اما fallback تا زمان redeploy ربات قابل استفاده نیست. در مسیر webhook PHP، همچنان FFmpeg/libopus، `proc_open` و WP-Cron روی WordPress لازم‌اند؛ وضعیت زندهٔ هاست تأیید نشده است.
 
@@ -334,12 +336,13 @@ pytest bot/tests/ -v
 
 - لاگ ربات: `journalctl -u ahangbanbot -f` یا `docker compose logs -f`
 - سلامت از تلگرام: `/ping` و `/health` (ادمین)
-- سلامت از سرور:
+- سلامت API افزونهٔ WordPress:
 
 ```bash
 curl https://ahangban.ir/wp-json/ahangban/v1/health | jq
 ```
 
+- readiness Python داخل میزبان/کانتینر: `curl -i "http://127.0.0.1:${PORT:-8000}/health"`؛ فقط وقتی polling زنده و SQLite پاسخ‌گو است HTTP 200 می‌دهد، و در غیر این صورت 503 عمومی.
 - آمار ادمین در تلگرام: `/stats` → کاربران کل/فعال، تعداد جست‌وجو، بازدید.
 
 ---
@@ -365,7 +368,7 @@ sqlite3 bot/ahangban.db ".backup backup/ahangban-$(date +%F).db"
 | `functions.php` رمزگذاری ionCube | ✅ حل شد — افزونه مستقل، بدون دست‌زدن به قالب | — |
 | لینک رسانه در دسترس نیست | ⚠️ URLهای واقعی از دیتابیس WordPress می‌آیند | fetch امن Telegram؛ در رد قطعی، stream محدود و در نهایت لینک واقعی صفحه/منبع |
 | ارسال فایل بزرگ‌تر از سقف امن 49 MiB | ⚠️ محدودیت Bot API/هاست | ربات لینک واقعی را نشان می‌دهد؛ ارسال فایل تکراری انجام نمی‌شود |
-| هاست اشتراکی بدون اجرای دائمی Python | ✅ وب‌هوک و WordPress Cron polling در افزونه v1.6.13 | Cron Job ترجیحاً هر ۳۰ ثانیه (حداقل هر دقیقه) و دسترسی خروجی به `getUpdates` لازم است؛ Voice Note مسیر PHP به WP-Cron و FFmpeg/proc_open وابسته است |
+| هاست اشتراکی بدون اجرای دائمی Python | ✅ وب‌هوک و WordPress Cron polling در افزونه v1.6.14 | Cron Job ترجیحاً هر ۳۰ ثانیه (حداقل هر دقیقه) و دسترسی خروجی به `getUpdates` لازم است؛ Voice Note مسیر PHP به WP-Cron و FFmpeg/proc_open وابسته است |
 | تغییر قالب | ✅ ربات به قالب وابسته نیست | فقط `post` + `artist` + متا |
 
 ---

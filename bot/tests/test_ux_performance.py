@@ -11,8 +11,14 @@ from bot.utils.keyboards import main_inline
 
 
 @pytest.mark.asyncio
-async def test_large_cover_retries_wordpress_medium_variant_only_after_bad_request(monkeypatch):
-    monkeypatch.setattr(song, "_is_public_https_url", lambda _url: True)
+async def test_large_cover_retries_wordpress_medium_variant_only_after_bad_request(monkeypatch, tmp_path):
+    async def download_cover(url, *, max_bytes):
+        assert max_bytes == song.MAX_PHOTO_BYTES
+        path = tmp_path / url.rsplit("/", 1)[-1]
+        path.write_bytes(b"image")
+        return str(path), "image/jpeg", path.name
+
+    monkeypatch.setattr(song, "_download_public_media", download_cover)
     message = SimpleNamespace(
         reply_photo=AsyncMock(side_effect=[BadRequest("photo too large"), SimpleNamespace(message_id=2)])
     )
@@ -25,13 +31,18 @@ async def test_large_cover_retries_wordpress_medium_variant_only_after_bad_reque
 
     assert result == "sent"
     assert message.reply_photo.await_count == 2
-    assert message.reply_photo.await_args_list[0].kwargs["photo"] == item["cover"]
-    assert message.reply_photo.await_args_list[1].kwargs["photo"] == item["cover_fallback"]
+    assert message.reply_photo.await_args_list[0].kwargs["photo"].filename == "large.jpg"
+    assert message.reply_photo.await_args_list[1].kwargs["photo"].filename == "medium.jpg"
 
 
 @pytest.mark.asyncio
-async def test_ambiguous_cover_timeout_does_not_send_a_duplicate(monkeypatch):
-    monkeypatch.setattr(song, "_is_public_https_url", lambda _url: True)
+async def test_ambiguous_cover_timeout_does_not_send_a_duplicate(monkeypatch, tmp_path):
+    async def download_cover(url, *, max_bytes):
+        path = tmp_path / "cover.jpg"
+        path.write_bytes(b"image")
+        return str(path), "image/jpeg", path.name
+
+    monkeypatch.setattr(song, "_download_public_media", download_cover)
     message = SimpleNamespace(reply_photo=AsyncMock(side_effect=TimeoutError("response timed out")))
 
     result = await song._send_card_photo(

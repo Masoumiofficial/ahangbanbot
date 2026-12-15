@@ -1746,6 +1746,9 @@ class AhangBan_Telegram {
                 case '/bio':
                     if ( '' === $arg ) { self::handle_biography_index( $chat ); return; }
                     self::handle_biography_search( $chat, $arg ); return;
+                case '/categories': self::handle_browse_terms( $chat, 'category', 1 ); return;
+                case '/genres': self::handle_browse_terms( $chat, 'genre', 1 ); return;
+                case '/moods': self::handle_browse_terms( $chat, 'mood', 1 ); return;
                 case '/latest': self::handle_latest( $chat, 1 ); return;
                 case '/popular': self::handle_popular( $chat, 1 ); return;
                 case '/search':
@@ -1810,7 +1813,7 @@ class AhangBan_Telegram {
             return str_replace( '%first_name%', self::esc( trim( (string) $name ) ), $text );
         }
         $n = $name ? ' ' . self::esc( $name ) : '';
-        return "سلام{$n} عزیز! 👋\n\nبه <b>ربات رسمی آهنگ‌بان</b> خوش آمدید 🎶\nاینجا جدیدترین آهنگ‌ها را جست‌وجو، گوش دهید و دانلود کنید — مستقیم از آرشیو واقعی سایت.\n\n✨ امکانات:\n• 🔍 جست‌وجو بر اساس نام آهنگ یا خواننده\n• 🎤 مرور همهٔ خوانندگان الفبایی\n• 🆕 جدیدترین و 🔥 محبوب‌ترین\n• 💿 کیفیت ۱۲۸/۳۲۰ + ویدیو\n• 📰 اخبار آهنگ‌بان\n• 📖 بیوگرافی کامل هنرمندان از کارت خواننده\n• 📝 متن ترانه و آثار مرتبط\n\nنام آهنگ یا خواننده را بنویسید یا یکی از دکمه‌ها را بزنید.";
+        return "سلام{$n} عزیز! 👋\n\nبه <b>ربات رسمی آهنگ‌بان</b> خوش آمدید 🎶\nاینجا جدیدترین آهنگ‌ها را جست‌وجو، گوش دهید و دانلود کنید — مستقیم از آرشیو واقعی سایت.\n\n✨ امکانات:\n• 🔍 جست‌وجو بر اساس نام آهنگ یا خواننده\n• 🗂 مرور دسته‌ها، 🎼 ژانرها و 🎭 حال‌وهواها\n• 🎤 مرور همهٔ خوانندگان الفبایی\n• 🆕 جدیدترین و 🔥 محبوب‌ترین\n• 💿 کیفیت ۱۲۸/۳۲۰ + ویدیو\n• 📰 اخبار آهنگ‌بان\n• 📖 بیوگرافی کامل هنرمندان از کارت خواننده\n• 📝 متن ترانه و آثار مرتبط\n\nنام آهنگ یا خواننده را بنویسید یا یکی از دکمه‌ها را بزنید.";
     }
 
     private static function help_text() {
@@ -1819,11 +1822,12 @@ class AhangBan_Telegram {
         return "ℹ️ <b>راهنمای ربات آهنگ‌بان</b>\n\n"
             . "🔍 <b>جست‌وجو:</b> نام آهنگ/خواننده را تایپ کن.\n"
             . "🎤 <b>فهرست خوانندگان:</b> دکمهٔ «فهرست خوانندگان».\n"
+            . "🗂 <b>مرور موسیقی:</b> از دسته‌بندی آثار، ژانر یا حال‌وهوا انتخاب کن.\n"
             . "📖 <b>بیوگرافی:</b> از کارت هنرمند «بیوگرافی کامل» را بزن یا /biography نام هنرمند را بفرست.\n"
             . "📰 <b>اخبار:</b> /news بخش رسمی اخبار آهنگ‌بان را باز می‌کند.\n"
             . "🆕 <b>جدیدترین / محبوب:</b> آخرین یا پرشنونده‌ترین.\n"
             . "🎵 <b>کارت آهنگ:</b> کاور + کیفیت‌ها + متن + صفحه سایت.\n\n"
-            . "📌 دستورات:\n/start — شروع\n/news — اخبار\n/biography [نام هنرمند] — فهرست یا بیوگرافی کامل\n/search &lt;عبارت&gt;\n/latest — جدیدترین\n/popular — محبوب‌ترین\n/artist &lt;نام&gt;\n/help\n/ping\n\n🔗 https://ahangban.ir";
+            . "📌 دستورات:\n/start — شروع\n/categories — دسته‌بندی آثار\n/genres — ژانرها\n/moods — حال‌وهواها\n/news — اخبار\n/biography [نام هنرمند] — فهرست یا بیوگرافی کامل\n/search &lt;عبارت&gt;\n/latest — جدیدترین\n/popular — محبوب‌ترین\n/artist &lt;نام&gt;\n/help\n/ping\n\n🔗 https://ahangban.ir";
     }
 
     private static function main_kb( $is_admin = false ) {
@@ -1838,6 +1842,13 @@ class AhangBan_Telegram {
             $browse[] = array( 'text' => '🔥 محبوب‌ترین‌ها', 'callback_data' => 'browse:popular:1' );
         }
         if ( $browse ) { $rows[] = $browse; }
+
+        // These are backed by the real WordPress taxonomies; keep them available in every PHP menu.
+        $rows[] = array( array( 'text' => '🗂 دسته‌بندی آثار', 'callback_data' => 'categories:page:1' ) );
+        $rows[] = array(
+            array( 'text' => '🎼 ژانرها', 'callback_data' => 'genres:page:1' ),
+            array( 'text' => '🎭 حال‌وهواها', 'callback_data' => 'moods:page:1' ),
+        );
 
         $artists = array();
         if ( AhangBan_Settings::is_menu_item_enabled( 'artist_search' ) ) {
@@ -1881,12 +1892,66 @@ class AhangBan_Telegram {
 
     private static function esc( $s ) { return htmlspecialchars( (string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ); }
 
+    /** Convert the legacy REST date_jalali field (Gregorian Y/m/d) for PHP-mode song cards. */
+    private static function format_jalali_date( $value ) {
+        $raw = trim( (string) $value );
+        if ( ! preg_match( '/^([0-9]{4})[\\/-]([0-9]{1,2})[\\/-]([0-9]{1,2})(?:$|[ Tt])/', $raw, $match ) ) { return ''; }
+
+        $gy = (int) $match[1];
+        $gm = (int) $match[2];
+        $gd = (int) $match[3];
+        if ( ! checkdate( $gm, $gd, $gy ) ) { return ''; }
+
+        $jalali = self::gregorian_to_jalali( $gy, $gm, $gd );
+        $formatted = sprintf( '%04d/%02d/%02d', $jalali[0], $jalali[1], $jalali[2] );
+        return strtr( $formatted, array(
+            '0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴',
+            '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹',
+        ) );
+    }
+
+    /** Gregorian-to-Jalali day-count conversion (1600 base; valid for modern WordPress dates). */
+    private static function gregorian_to_jalali( $gy, $gm, $gd ) {
+        $gregorian_days = array( 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 );
+        $jalali_days = array( 31, 31, 31, 31, 31, 31, 30, 30, 30, 30, 30, 29 );
+
+        $gy -= 1600;
+        $gm -= 1;
+        $gd -= 1;
+        $gregorian_day_no = 365 * $gy
+            + (int) floor( ( $gy + 3 ) / 4 )
+            - (int) floor( ( $gy + 99 ) / 100 )
+            + (int) floor( ( $gy + 399 ) / 400 );
+        for ( $i = 0; $i < $gm; $i++ ) { $gregorian_day_no += $gregorian_days[ $i ]; }
+        if ( $gm > 1 && 0 === $gy % 4 && ( 0 !== $gy % 100 || 0 === $gy % 400 ) ) { $gregorian_day_no++; }
+        $gregorian_day_no += $gd;
+
+        $jalali_day_no = $gregorian_day_no - 79;
+        $jalali_cycle = (int) floor( $jalali_day_no / 12053 );
+        $jalali_day_no -= 12053 * $jalali_cycle;
+        $jalali_year = 979 + 33 * $jalali_cycle + 4 * (int) floor( $jalali_day_no / 1461 );
+        $jalali_day_no %= 1461;
+        if ( $jalali_day_no >= 366 ) {
+            $jalali_year += (int) floor( ( $jalali_day_no - 1 ) / 365 );
+            $jalali_day_no = ( $jalali_day_no - 1 ) % 365;
+        }
+
+        $jalali_month = 1;
+        for ( $i = 0; $i < 11 && $jalali_day_no >= $jalali_days[ $i ]; $i++ ) {
+            $jalali_day_no -= $jalali_days[ $i ];
+            $jalali_month++;
+        }
+        return array( $jalali_year, $jalali_month, $jalali_day_no + 1 );
+    }
+
     private static function song_caption( $song ) {
         $title = self::esc( self::text_limit( $song['title'] ?? $song['song'] ?? '—', 100 ) );
         $song_name = self::esc( self::text_limit( $song['song'] ?? '', 90 ) );
         $artist = self::esc( self::text_limit( $song['artist'] ?? '', 90 ) );
         $type = self::esc( self::text_limit( $song['type'] ?? '', 40 ) );
-        $date = self::esc( self::text_limit( $song['date_jalali'] ?? '', 30 ) );
+        $date_value = self::format_jalali_date( $song['date_jalali'] ?? '' );
+        if ( '' === $date_value ) { $date_value = self::format_jalali_date( $song['date'] ?? '' ); }
+        $date = self::esc( self::text_limit( $date_value, 30 ) );
         $views = isset( $song['views'] ) ? (int) $song['views'] : 0;
         $link = esc_url( $song['permalink'] ?? '', array( 'http', 'https' ) );
         $lines = array( '🎵 <b>' . $title . '</b>' );
@@ -1962,6 +2027,11 @@ class AhangBan_Telegram {
         if ( preg_match( '/^song_([1-9][0-9]*)$/', $payload, $match ) ) {
             // Telegram deep link from a channel opens the exact real WordPress item immediately.
             self::handle_song_card( $chat, (int) $match[1] );
+            return;
+        }
+        if ( preg_match( '/^(category|genre|mood)_([1-9][0-9]{0,17})$/', $payload, $match ) ) {
+            // Channel term links must open the exact WordPress term even in PHP webhook/WP-Cron mode.
+            self::handle_browse_term_songs( $chat, $match[1], (int) $match[2], 1 );
             return;
         }
         $name = $msg['from']['first_name'] ?? '';
@@ -2180,6 +2250,136 @@ class AhangBan_Telegram {
         $navigation[] = array( 'text' => $page . '/' . $pages, 'callback_data' => 'noop' );
         if ( $page < $pages ) { $navigation[] = array( 'text' => 'بعدی ▶️', 'callback_data' => 'browse:' . $kind . ':' . ( $page + 1 ) ); }
         $rows[] = $navigation;
+        $rows[] = array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) );
+        self::send( $chat, implode( "\n", $lines ), array( 'inline_keyboard' => $rows ) );
+    }
+
+    /** Show real WordPress category, genre, or mood terms for the PHP webhook/polling bot. */
+    private static function handle_browse_terms( $chat, $kind, $page = 1 ) {
+        $presentation = array(
+            'category' => array( 'label' => 'دسته‌بندی آثار', 'singular' => 'دسته', 'emoji' => '🗂', 'list' => 'categories' ),
+            'genre' => array( 'label' => 'ژانرها', 'singular' => 'ژانر', 'emoji' => '🎼', 'list' => 'genres' ),
+            'mood' => array( 'label' => 'حال‌وهواها', 'singular' => 'حال‌وهوا', 'emoji' => '🎭', 'list' => 'moods' ),
+        );
+        if ( ! isset( $presentation[ $kind ] ) ) { return; }
+        $view = $presentation[ $kind ];
+        $data = 'category' === $kind
+            ? AhangBan_Search::get_categories()
+            : AhangBan_Search::get_music_taxonomy_terms( $kind );
+        if ( is_wp_error( $data ) || ! is_array( $data ) ) {
+            self::send( $chat, '❌ فهرست ' . $view['label'] . ' فعلاً در دسترس نیست.', self::main_kb(), null );
+            return;
+        }
+
+        $terms = $data['results'] ?? array();
+        if ( empty( $terms ) ) {
+            self::send( $chat, 'در WordPress ' . $view['singular'] . ' دارای اثر موسیقی پیدا نشد.', self::main_kb() );
+            return;
+        }
+        $page_size = 8;
+        $total = count( $terms );
+        $pages = max( 1, (int) ceil( $total / $page_size ) );
+        $page = max( 1, min( $pages, (int) $page ) );
+        $slice = array_slice( $terms, ( $page - 1 ) * $page_size, $page_size );
+        $lines = array(
+            $view['emoji'] . ' <b>' . self::esc( $view['label'] ) . '</b>',
+            '',
+            'یک مورد را انتخاب کنید؛ آثار آن از قدیمی به جدید مرتب می‌شوند.',
+        );
+        $rows = array();
+        foreach ( $slice as $term ) {
+            $term_id = (int) ( $term['id'] ?? $term['term_id'] ?? 0 );
+            if ( $term_id <= 0 ) { continue; }
+            $name = self::text_limit( $term['name'] ?? $view['singular'], 50 );
+            $count = max( 0, (int) ( $term['count'] ?? 0 ) );
+            $lines[] = '• <b>' . self::esc( $name ) . '</b>' . ( $count > 0 ? ' — ' . number_format_i18n( $count ) . ' اثر' : '' );
+            $button_name = self::text_limit( $name, 40 );
+            $rows[] = array( array(
+                'text' => $view['emoji'] . ' ' . $button_name . ( $count > 0 ? ' (' . number_format_i18n( $count ) . ')' : '' ),
+                'callback_data' => $kind . ':' . $term_id . ':1',
+            ) );
+        }
+
+        $navigation = array();
+        if ( $page > 1 ) { $navigation[] = array( 'text' => '◀️ قبلی', 'callback_data' => $view['list'] . ':page:' . ( $page - 1 ) ); }
+        $navigation[] = array( 'text' => $page . '/' . $pages, 'callback_data' => 'noop' );
+        if ( $page < $pages ) { $navigation[] = array( 'text' => 'بعدی ▶️', 'callback_data' => $view['list'] . ':page:' . ( $page + 1 ) ); }
+        $rows[] = $navigation;
+        $rows[] = array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) );
+        self::send( $chat, implode( "\n", $lines ), array( 'inline_keyboard' => $rows ) );
+    }
+
+    /** Show chronological songs for one exact WordPress category, genre, or mood ID. */
+    private static function handle_browse_term_songs( $chat, $kind, $term_id, $page = 1 ) {
+        $term_id = (int) $term_id;
+        $page = max( 1, min( 1000, (int) $page ) );
+        if ( $term_id <= 0 || ! in_array( $kind, array( 'category', 'genre', 'mood' ), true ) ) {
+            self::send( $chat, '❌ شناسهٔ دسته‌بندی انتخاب‌شده معتبر نیست.', self::main_kb(), null );
+            return;
+        }
+
+        $per_page = AhangBan_Settings::get_results_per_page();
+        if ( 'category' === $kind ) {
+            $data = AhangBan_Search::get_category_songs( $term_id, $page, $per_page, 'oldest' );
+            $term = is_array( $data ) ? ( $data['category'] ?? array() ) : array();
+            $singular = 'دسته';
+            $emoji = '🗂';
+            $list_callback = 'categories:page:1';
+        } else {
+            $data = AhangBan_Search::get_music_taxonomy_songs( $kind, $term_id, $page, $per_page, 'oldest' );
+            $term = is_array( $data ) ? ( $data['term'] ?? array() ) : array();
+            $singular = 'genre' === $kind ? 'ژانر' : 'حال‌وهوا';
+            $emoji = 'genre' === $kind ? '🎼' : '🎭';
+            $list_callback = 'genre' === $kind ? 'genres:page:1' : 'moods:page:1';
+        }
+        if ( is_wp_error( $data ) || ! is_array( $data ) ) {
+            self::send( $chat, '❌ فهرست آثار این ' . $singular . ' فعلاً در دسترس نیست.', self::main_kb(), null );
+            return;
+        }
+
+        $name = trim( (string) ( $term['name'] ?? $singular ) );
+        $name = '' !== $name ? $name : $singular;
+        $results = $data['results'] ?? array();
+        $total = max( 0, (int) ( $data['total'] ?? 0 ) );
+        $per_page = max( 1, (int) ( $data['per_page'] ?? $per_page ) );
+        $pages = max( 1, (int) ceil( $total / $per_page ) );
+        if ( empty( $results ) ) {
+            $keyboard = array( 'inline_keyboard' => array(
+                array( array( 'text' => '↩️ بازگشت به ' . ( 'category' === $kind ? 'دسته‌بندی‌ها' : ( 'genre' === $kind ? 'ژانرها' : 'حال‌وهواها' ) ), 'callback_data' => $list_callback ) ),
+                array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) ),
+            ) );
+            self::send( $chat, 'در ' . $singular . ' «' . self::esc( $name ) . '» اثری پیدا نشد.', $keyboard );
+            return;
+        }
+        if ( $page > $pages ) { $page = $pages; }
+
+        $heading = 'category' === $kind
+            ? $emoji . ' <b>' . self::esc( $name ) . '</b>'
+            : $emoji . ' <b>' . $singular . ': ' . self::esc( $name ) . '</b>';
+        $lines = array( $heading . ' — از قدیمی به جدید · صفحهٔ ' . $page . ' از ' . $pages, '' );
+        $start_index = ( $page - 1 ) * $per_page;
+        foreach ( $results as $index => $song ) {
+            $number = $start_index + $index + 1;
+            $title = self::esc( self::text_limit( $song['song'] ?? $song['title'] ?? '—', 65 ) );
+            $artist = self::esc( self::text_limit( $song['artist'] ?? '', 45 ) );
+            $type = self::esc( self::text_limit( $song['type'] ?? '', 20 ) );
+            $lines[] = $number . '. <b>' . $title . '</b>' . ( $artist ? ' — ' . $artist : '' ) . ( $type ? ' <i>(' . $type . ')</i>' : '' );
+        }
+        $rows = array();
+        foreach ( $results as $song ) {
+            $song_id = (int) ( $song['id'] ?? 0 );
+            if ( $song_id <= 0 ) { continue; }
+            $title = self::text_limit( $song['song'] ?? $song['title'] ?? '', 28 );
+            $artist = self::text_limit( $song['artist'] ?? '', 20 );
+            $label = $artist ? $title . ' — ' . $artist : $title;
+            $rows[] = array( array( 'text' => '🎵 ' . self::text_limit( $label, 55 ), 'callback_data' => 'song:' . $song_id ) );
+        }
+        $navigation = array();
+        if ( $page > 1 ) { $navigation[] = array( 'text' => '◀️ قبلی', 'callback_data' => $kind . ':' . $term_id . ':' . ( $page - 1 ) ); }
+        $navigation[] = array( 'text' => $page . '/' . $pages, 'callback_data' => 'noop' );
+        if ( $page < $pages ) { $navigation[] = array( 'text' => 'بعدی ▶️', 'callback_data' => $kind . ':' . $term_id . ':' . ( $page + 1 ) ); }
+        $rows[] = $navigation;
+        $rows[] = array( array( 'text' => '↩️ بازگشت به فهرست', 'callback_data' => $list_callback ) );
         $rows[] = array( array( 'text' => '🏠 خانه', 'callback_data' => 'home' ) );
         self::send( $chat, implode( "\n", $lines ), array( 'inline_keyboard' => $rows ) );
     }
@@ -2924,6 +3124,19 @@ class AhangBan_Telegram {
             self::answer_cb( $callback_id );
             if ( 'latest' === $kind ) { self::handle_latest( $chat, $page ); }
             elseif ( 'popular' === $kind ) { self::handle_popular( $chat, $page ); }
+            return;
+        }
+
+        if ( preg_match( '/^(categories|genres|moods):page:([1-9][0-9]{0,3})$/', $data, $match ) ) {
+            $kind_by_list = array( 'categories' => 'category', 'genres' => 'genre', 'moods' => 'mood' );
+            self::answer_cb( $callback_id );
+            self::handle_browse_terms( $chat, $kind_by_list[ $match[1] ], (int) $match[2] );
+            return;
+        }
+
+        if ( preg_match( '/^(category|genre|mood):([1-9][0-9]{0,17}):([1-9][0-9]{0,3})$/', $data, $match ) ) {
+            self::answer_cb( $callback_id );
+            self::handle_browse_term_songs( $chat, $match[1], (int) $match[2], (int) $match[3] );
             return;
         }
 

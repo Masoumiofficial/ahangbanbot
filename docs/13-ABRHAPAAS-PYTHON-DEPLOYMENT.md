@@ -31,7 +31,7 @@
 
 | نام | مقدار |
 |---|---|
-| `BOT_TOKEN` | توکن فعلی BotFather |
+| `TELEGRAM_BOT_TOKEN` | توکن فعلی BotFather؛ نام قدیمی `BOT_TOKEN` نیز به‌عنوان alias سازگار پذیرفته می‌شود |
 | `AHANGBAN_API_BASE` | `https://ahangban.ir/wp-json/ahangban/v1` |
 | `AHANGBAN_API_TOKEN` | دقیقاً همان توکن ۶۴رقمی hex که افزونهٔ WordPress استفاده می‌کند |
 | `ADMIN_IDS` | شناسهٔ عددی Telegram ادمین‌ها با کاما؛ اختیاری |

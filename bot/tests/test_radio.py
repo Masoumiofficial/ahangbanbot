@@ -7,8 +7,16 @@ import pytest
 
 from bot.api_client import AhangBanAPI
 from bot.handlers import radio
+from bot.utils import network_safety
 from bot.utils.keyboards import main_inline
 from bot.utils.radio_stream import build_ffmpeg_command
+
+
+def _mock_public_dns(monkeypatch):
+    def getaddrinfo(host, port, **_kwargs):
+        return [(network_safety.socket.AF_INET, network_safety.socket.SOCK_STREAM, network_safety.socket.IPPROTO_TCP, "", ("8.8.8.8", port))]
+
+    monkeypatch.setattr(network_safety.socket, "getaddrinfo", getaddrinfo)
 
 
 @pytest.mark.asyncio
@@ -93,16 +101,26 @@ async def test_non_admin_cannot_publish_radio_link():
     assert "فقط برای ادمین" in message.reply_text.await_args.args[0]
 
 
-def test_radio_stream_command_uses_https_source_and_encoded_rtmp_key():
+def test_radio_stream_command_uses_pinned_https_source_and_encoded_rtmp_key(monkeypatch):
+    _mock_public_dns(monkeypatch)
     command = build_ffmpeg_command(
         "ffmpeg",
         "https://radio.example.org/live.m3u8?channel=main",
         "rtmps://ingest.example.net/live",
         "demo key",
+        http_proxy="http://127.0.0.1:54321",
     )
 
     assert command[0] == "ffmpeg"
     assert command[command.index("-i") + 1] == "https://radio.example.org/live.m3u8?channel=main"
+    assert command[command.index("-http_proxy") + 1] == "http://127.0.0.1:54321"
+    assert command[command.index("-tls_verify") + 1] == "1"
+    protocols = command[command.index("-protocol_whitelist") + 1].split(",")
+    assert {"https", "tcp", "tls", "crypto", "httpproxy"}.issubset(protocols)
+    assert "file" not in protocols and "http" not in protocols
+    assert command.index("-http_proxy") < command.index("-i")
+    assert command.index("-tls_verify") < command.index("-i")
+    assert command.index("-protocol_whitelist") < command.index("-i")
     assert "-c:v" in command and "libx264" in command
     assert "-c:a" in command and "aac" in command
     assert command[-1] == "rtmps://ingest.example.net/live/demo%20key"
@@ -118,6 +136,7 @@ def test_radio_stream_command_uses_https_source_and_encoded_rtmp_key():
         ("https://radio.example.org/live.mp3", "rtmps://localhost/live", "key"),
     ],
 )
-def test_radio_stream_rejects_insecure_or_private_endpoints(source, server, key):
+def test_radio_stream_rejects_insecure_or_private_endpoints(monkeypatch, source, server, key):
+    _mock_public_dns(monkeypatch)
     with pytest.raises(ValueError):
         build_ffmpeg_command("ffmpeg", source, server, key)

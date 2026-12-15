@@ -1,9 +1,11 @@
 import socket
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from telegram.ext import ApplicationHandlerStop
 
+from bot.handlers import song
 from bot.handlers.song import _is_public_https_url
 from bot.main import rate_limit_middleware
 from bot import db
@@ -56,3 +58,53 @@ async def test_global_middleware_stops_blocked_user(monkeypatch):
     context = SimpleNamespace(user_data={})
     with pytest.raises(ApplicationHandlerStop):
         await rate_limit_middleware(update, context)
+
+
+@pytest.mark.asyncio
+async def test_media_delivery_uploads_pinned_download_instead_of_giving_url_to_telegram(monkeypatch, tmp_path):
+    from telegram import InputFile
+
+    source_url = "https://cdn.example.org/audio/song.mp3"
+    audio_path = tmp_path / "song.mp3"
+    audio_path.write_bytes(b"verified audio bytes")
+
+    async def download_media(url, *, max_bytes=song.MAX_AUDIO_BYTES):
+        assert url == source_url
+        assert max_bytes == song.MAX_AUDIO_BYTES
+        return str(audio_path), "audio/mpeg", "song.mp3"
+
+    monkeypatch.setattr(song.api, "song", AsyncMock(return_value={
+        "id": 44,
+        "song": "نمونه",
+        "artist": "هنرمند",
+        "permalink": "https://ahangban.ir/song/44/",
+        "qualities": {"128": source_url},
+    }))
+    monkeypatch.setattr(song, "_is_public_https_url", lambda _url: True)
+    monkeypatch.setattr(song, "get_file_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(song, "_download_public_media", download_media)
+
+    message = SimpleNamespace(
+        chat=SimpleNamespace(send_action=AsyncMock()),
+        reply_audio=AsyncMock(return_value=SimpleNamespace(audio=None)),
+        reply_video=AsyncMock(),
+        reply_document=AsyncMock(),
+        reply_text=AsyncMock(),
+    )
+    query = SimpleNamespace(
+        data="dl:44:128",
+        answer=AsyncMock(),
+        message=message,
+    )
+
+    await song.download_callback(SimpleNamespace(callback_query=query), SimpleNamespace())
+
+    message.reply_audio.assert_awaited_once()
+    uploaded = message.reply_audio.await_args.kwargs["audio"]
+    assert isinstance(uploaded, InputFile)
+    assert uploaded.filename == "song.mp3"
+    assert not isinstance(uploaded, str)
+    message.reply_video.assert_not_awaited()
+    message.reply_document.assert_not_awaited()
+    message.reply_text.assert_not_awaited()
+    assert not audio_path.exists()
