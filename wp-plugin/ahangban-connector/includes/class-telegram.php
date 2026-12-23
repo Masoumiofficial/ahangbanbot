@@ -1892,22 +1892,37 @@ class AhangBan_Telegram {
 
     private static function esc( $s ) { return htmlspecialchars( (string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ); }
 
-    /** Convert the legacy REST date_jalali field (Gregorian Y/m/d) for PHP-mode song cards. */
+    /** Format the original track release date as Solar Hijri with Latin digits. */
     private static function format_jalali_date( $value ) {
-        $raw = trim( (string) $value );
-        if ( ! preg_match( '/^([0-9]{4})[\\/-]([0-9]{1,2})[\\/-]([0-9]{1,2})(?:$|[ Tt])/', $raw, $match ) ) { return ''; }
+        $digit_map = array(
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        );
+        $raw = trim( strtr( (string) $value, $digit_map ) );
+        if ( preg_match( '~^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})(?:$|[ Tt])~', $raw, $match ) ) {
+            $year = (int) $match[1];
+            $month = (int) $match[2];
+            $day = (int) $match[3];
+        } elseif ( preg_match( '~^([0-9]{4})([0-9]{2})([0-9]{2})$~', $raw, $match ) ) {
+            $year = (int) $match[1];
+            $month = (int) $match[2];
+            $day = (int) $match[3];
+        } else {
+            return '';
+        }
 
-        $gy = (int) $match[1];
-        $gm = (int) $match[2];
-        $gd = (int) $match[3];
-        if ( ! checkdate( $gm, $gd, $gy ) ) { return ''; }
+        // A 13xx/14xx value is already Solar Hijri; do not reinterpret it as Gregorian.
+        if ( $year >= 1200 && $year < 1600 ) {
+            $max_day = $month <= 6 ? 31 : 30;
+            if ( $month < 1 || $month > 12 || $day < 1 || $day > $max_day ) { return ''; }
+            return sprintf( '%04d/%02d/%02d', $year, $month, $day );
+        }
 
-        $jalali = self::gregorian_to_jalali( $gy, $gm, $gd );
-        $formatted = sprintf( '%04d/%02d/%02d', $jalali[0], $jalali[1], $jalali[2] );
-        return strtr( $formatted, array(
-            '0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴',
-            '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹',
-        ) );
+        if ( ! checkdate( $month, $day, $year ) ) { return ''; }
+        $jalali = self::gregorian_to_jalali( $year, $month, $day );
+        return sprintf( '%04d/%02d/%02d', $jalali[0], $jalali[1], $jalali[2] );
     }
 
     /** Gregorian-to-Jalali day-count conversion (1600 base; valid for modern WordPress dates). */
@@ -1949,8 +1964,8 @@ class AhangBan_Telegram {
         $song_name = self::esc( self::text_limit( $song['song'] ?? '', 90 ) );
         $artist = self::esc( self::text_limit( $song['artist'] ?? '', 90 ) );
         $type = self::esc( self::text_limit( $song['type'] ?? '', 40 ) );
-        $date_value = self::format_jalali_date( $song['date_jalali'] ?? '' );
-        if ( '' === $date_value ) { $date_value = self::format_jalali_date( $song['date'] ?? '' ); }
+        // Show the track's original release date; never substitute WordPress post_date.
+        $date_value = self::format_jalali_date( $song['release_date'] ?? '' );
         $date = self::esc( self::text_limit( $date_value, 30 ) );
         $views = isset( $song['views'] ) ? (int) $song['views'] : 0;
         $link = esc_url( $song['permalink'] ?? '', array( 'http', 'https' ) );

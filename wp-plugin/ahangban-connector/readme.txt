@@ -4,7 +4,7 @@ Tags: telegram, api, music, ahangban
 Requires at least: 5.9
 Tested up to: 6.6
 Requires PHP: 7.4
-Stable tag: 1.6.14
+Stable tag: 1.6.15
 License: GPLv2 or later
 
 لایهٔ امن اتصال ربات تلگرام آهنگ‌بان به داده‌های واقعی وردپرس، همراه با وب‌هوک یا polling زمان‌بندی‌شدهٔ داخلی برای هاست اشتراکی.
@@ -63,6 +63,10 @@ License: GPLv2 or later
 * کانال و Health عمومی جزئیات نسخه/محیط هاست را افشا نمی‌کنند.
 
 == تغییرات ==
+= 1.6.15 =
+* افزودن متای تاریخ اصلی انتشار اثر از `_tara_release_date`/`tara_release_date` به پاسخ REST؛ این مقدار از تاریخ انتشار پست WordPress جداست.
+* حفظ تاریخ شمسی در کارت آهنگ با ارقام لاتین؛ در نبود متای معتبر، تاریخ پست به‌عنوان تاریخ اثر نمایش داده نمی‌شود.
+
 = 1.6.14 =
 * تکمیل مسیریابی payloadهای `/start category_<id>`, `/start genre_<id>` و `/start mood_<id>` در وب‌هوک و polling خود WordPress.
 * افزودن دکمه‌های دسته‌بندی، ژانر و حال‌وهوا به منوی inline PHP؛ فهرست و آثار هر term از داده‌های واقعی WordPress خوانده می‌شوند.
