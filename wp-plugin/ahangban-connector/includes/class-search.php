@@ -271,6 +271,27 @@ class AhangBan_Search {
         return isset( $map[ $type ] ) ? $map[ $type ] : array();
     }
 
+    /** Read only the theme's original track-release metadata, not WordPress post_date. */
+    private static function get_release_date( $post_id ) {
+        $digit_map = array(
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        );
+        foreach ( array( '_tara_release_date', 'tara_release_date' ) as $meta_key ) {
+            $value = get_post_meta( (int) $post_id, $meta_key, true );
+            if ( ! is_scalar( $value ) ) { continue; }
+            $value = trim( strtr( (string) $value, $digit_map ) );
+            if ( '' === $value ) { continue; }
+            // Skip ACF field-reference values and other non-date metadata.
+            if ( preg_match( '/^(?:[0-9]{4}[-\/.][0-9]{1,2}[-\/.][0-9]{1,2}|[0-9]{8})(?:$|[ Tt])/', $value ) ) {
+                return $value;
+            }
+        }
+        return '';
+    }
+
     public static function format_post( $post, $norm = '' ) {
         $id = (int) $post->ID;
         $song = (string) get_post_meta( $id, 'song', true );
@@ -346,6 +367,7 @@ class AhangBan_Search {
             'permalink' => $permalink ? esc_url_raw( $permalink ) : '',
             'qualities' => $qualities,
             'artists'   => $artists,
+            'release_date' => self::get_release_date( $id ),
             'date'      => $post->post_date_gmt,
             'date_jalali' => self::format_date( $post->post_date ),
             'views'     => $views,

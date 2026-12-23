@@ -15,7 +15,8 @@ def song_caption(song: dict) -> str:
     song_name = esc(song.get("song") or "")
     artist = esc(song.get("artist") or "")
     type_label = esc(song.get("type") or "")
-    date = format_jalali_date(song.get("date_jalali")) or format_jalali_date(song.get("date"))
+    # Display the track's original release date, never WordPress post_date.
+    date = format_jalali_date(song.get("release_date"))
     views = song.get("views")
     permalink = song.get("permalink") or ""
 
